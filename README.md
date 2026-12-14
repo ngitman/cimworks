@@ -21,17 +21,19 @@
 **Change your mod's C# code while Cities: Skylines II is running.** Rebuild, and the new version is swapped in with your city still open. No restart, no reloading the save.
 
 ```
-Reloaded HotReload.ToyModule.dll as HotReload.ToyModule.hot2 in 39 ms: destroyed 2 system(s), created 2
+Reloaded HotReloadToyMod.dll as HotReloadToyMod.hot2 in 524 ms: destroyed 3 system(s), created 4; … UI page kept
 ```
 
 Normally the game loads each mod's DLL once, at startup, so every C# change means quitting, rebuilding and waiting for the game and your city to load again.
 
 ## What's inside
 
-- 🔥 **Hot reloader.** Swaps your mod's systems, UI bindings and UI page in place: 39 ms for the sample module, and under 200 ms for the 10 systems of a [real mod](https://github.com/ngitman/CS2-Election-Atlas).
-- ↩️ **Rollback.** If a new build throws while loading, the last good one comes back and an error tells you why.
+- 🔥 **Hot reloader.** Swaps your mod's systems and UI bindings in place, in about half a second for the sample mod. Your mod stays one project and one DLL.
+- 💾 **Keeps your data.** Put `[KeepOnReload]` on a system and its data carries over into the new build.
+- ↩️ **Rollback.** If a new build throws while starting, the last good one comes back and an error tells you why, with the file and line. A change that can't be swapped in is refused with the reason.
 - 🔀 **The `cimworks` command.** Switches between your local build and the Paradox Mods copy of your mod, and launches the game through Steam.
-- 🧪 **Sample module.** A tiny hot-reloadable mod, under the MIT license, to try things out and copy from.
+- 🧪 **Samples.** Tiny mods, under the MIT license, to try things out and copy from.
+- 🎨 **UI hot swap (prototype).** [`cimworks-ui`](src/cimworks-ui/README.md) shows changes to your mod's JavaScript and CSS without reloading the game's UI page.
 
 > [!WARNING]
 > **Experimental, and for development only.** The loader reaches into private game internals, so a game update can break it (it checks for that and switches itself off). Never ship it to players or make your mod depend on it.
@@ -43,65 +45,71 @@ later. The projects compile against the game's own DLLs: from
 `C:\Program Files (x86)\Steam\steamapps\common\Cities Skylines II\Cities2_Data\Managed` by default, or from
 `CSII_MANAGEDPATH` if set (the official modding toolchain sets it).
 
-1. **Get the code and build the loader**
+1. **Get the code, and build the loader and the sample mod**
 
    ```powershell
    git clone https://github.com/ngitman/cimworks.git
    cd cimworks
-   dotnet build src/HotReload.Loader/HotReload.Loader.csproj
+   dotnet build src/HotReload.Loader
+   dotnet build samples/HotReload.ToyMod
    ```
 
-2. **Install it as a local mod.** The game must be closed.
+2. **Install both as local mods.** The game must be closed.
 
    ```powershell
-   $mods = "$env:USERPROFILE\AppData\LocalLow\Colossal Order\Cities Skylines II\Mods\HotReloadLoader"
-   New-Item -ItemType Directory -Force $mods | Out-Null
-   Copy-Item src/HotReload.Loader/bin/Debug/HotReload.Loader.dll, src/HotReload.Loader/bin/Debug/HotReload.Loader.pdb $mods
+   $mods = "$env:USERPROFILE\AppData\LocalLow\Colossal Order\Cities Skylines II\Mods"
+   New-Item -ItemType Directory -Force "$mods\HotReloadLoader", "$mods\HotReloadToyMod" | Out-Null
+   Copy-Item src/HotReload.Loader/bin/Debug/HotReload.Loader.dll, src/HotReload.Loader/bin/Debug/HotReload.Loader.pdb "$mods\HotReloadLoader"
+   Copy-Item samples/HotReload.ToyMod/bin/V1/HotReloadToyMod.dll, samples/HotReload.ToyMod/bin/V1/HotReloadToyMod.pdb "$mods\HotReloadToyMod"
    ```
 
 3. **Start the game through Steam** (starting `Cities2.exe` directly fails) and load a city.
    `Logs\HotReload.log` in the game's user-data folder should say `Watching …\cs2dev\hot for hot modules`.
 
-4. **Try it with the sample module.** With the city open:
+4. **Swap in a changed version.** With the city open:
 
    ```powershell
-   dotnet build samples/HotReload.ToyModule/HotReload.ToyModule.csproj -p:HotDir="$env:LOCALAPPDATA\cs2dev\hot"
-   dotnet build samples/HotReload.ToyModule/HotReload.ToyModule.csproj -p:HotDir="$env:LOCALAPPDATA\cs2dev\hot" -p:ToyVersion=v2
+   dotnet build samples/HotReload.ToyMod -p:Toy=V2 -p:HotDir="$env:LOCALAPPDATA\cs2dev\hot"
    ```
 
-   The log shows v1 loading, then v1 being torn down and v2 taking over:
+   The log shows V2 taking over:
 
    ```
-   Toy v1: OnDispose
-   Toy v1: ToySystem destroyed
-   Toy v2: OnLoad from assembly HotReload.ToyModule.hot2
-   Reloaded HotReload.ToyModule.dll as HotReload.ToyModule.hot2 in 39 ms: destroyed 2 system(s), created 2; bindings 956 -> 954 -> 956
+   ToyMod V1: data system destroyed with 0 click(s)
+   ToyMod V2: data system created in HotReloadToyMod.hot2; 0 marker(s) from before
+   ToyMod V2: the new system runs
    ```
 
-To uninstall, delete the `Mods\HotReloadLoader` folder.
+   `-p:Toy=FAIL` shows the rollback, and `-p:Toy=COMPONENT` a change that needs a restart.
 
-Next, [set up your own mod](docs/hot-reloadable-mods.md): split it into a core that stays loaded and a hot module that reloads on every build.
+To uninstall, delete `HotReloadLoader` and `HotReloadToyMod` from `Mods`, and the files in the hot folder. The sample saves
+a number with your city; without the sample, the game skips it.
+
+Next, [set up your own mod](docs/hot-reloadable-mods.md).
 
 ## Good to know
 
-- **Your players never need this.** In release you ship both DLLs, and the game loads them normally.
-- **Some things still need a restart:** component types, systems saved with the city, settings and localization. [See the full list](docs/hot-reloadable-mods.md#what-reloads-and-what-doesnt).
+- **Your players never need this.** You ship your mod as usual; nothing in it refers to Cimworks.
+- **Reloading a one-DLL mod is new.** It passed an in-game test with the sample mod, including saving and loading, but no larger mod has used it in the game yet.
+- **Some things still need a restart:** component types, settings, localization and Harmony patches. [See the full list](docs/hot-reloadable-mods.md#what-reloads-and-what-doesnt).
 - **Reloaded jobs run without Burst,** so measure performance in a normal build.
 
 ## Documentation
 
 | Page | What's in it |
 | --- | --- |
-| [Make your mod hot-reloadable](docs/hot-reloadable-mods.md) | Splitting your mod, what reloads and what doesn't, tips from a real mod |
+| [Make your mod hot-reloadable](docs/hot-reloadable-mods.md) | Setup, keeping data, what reloads and what doesn't, tips from a real mod |
 | [The cimworks command](docs/command-line.md) | Switching between your dev build and the store copy |
 | [Troubleshooting](docs/troubleshooting.md) | Common messages, plus folders, settings and logs |
 | [How it works](docs/how-it-works.md) | What happens during a reload, and how rollback works |
+| [Reloading a one-DLL mod](docs/one-dll.md) | How the loader does it, and what was tested |
+| [cimworks-ui](src/cimworks-ui/README.md) | The UI hot swap prototype |
 | [Contributing](CONTRIBUTING.md) | Reporting problems, sending changes, and the roadmap |
 | [Spike findings](docs/spike-findings.md) | The original investigation into the game's code |
 
 ## License
 
-- The loader (`src/HotReload.Loader`), `cimworks` (`src/Cimworks`) and the docs: **GNU GPL v3 or later**
+- The loader (`src/HotReload.Loader`), `cimworks` (`src/Cimworks`), `cimworks-ui` (`src/cimworks-ui`), the tests and the docs: **GNU GPL v3 or later**
   ([LICENSE](LICENSE)), with an [additional permission](LICENSE-EXCEPTION.md) to combine them with Cities: Skylines II
   and its libraries. Changed versions you distribute must stay open under the same terms.
 - `samples/`: **MIT** ([samples/LICENSE](samples/LICENSE)). Copy it into your own mods freely.
