@@ -19,12 +19,12 @@
 		<DefineConstants Condition="'$(ToyFail)' == 'OnLoad'">$(DefineConstants);TOY_FAIL_ONLOAD</DefineConstants>
 		<DefineConstants Condition="'$(ToyFail)' == 'Create'">$(DefineConstants);TOY_FAIL_CREATE</DefineConstants>
 		<DefineConstants Condition="'$(ToyFail)' == 'GameLoaded'">$(DefineConstants);TOY_FAIL_GAMELOADED</DefineConstants>
-		<!-- Optional: copy the built DLL straight into the loader's hot folder. -->
+		<!-- Optional: copy the built DLL (and its .pdb, for line numbers in errors) straight into the loader's hot folder. -->
 		<HotDir Condition="'$(HotDir)' == ''">$(CS2_HOTRELOAD_DIR)</HotDir>
 	</PropertyGroup>
 
 	<Target Name="CopyToHotDir" AfterTargets="Build" Condition="'$(HotDir)' != ''">
-		<Copy SourceFiles="$(TargetPath)" DestinationFolder="$(HotDir)" />
+		<Copy SourceFiles="$(TargetDir)$(TargetName).pdb;$(TargetPath)" DestinationFolder="$(HotDir)" />
 		<Message Importance="high" Text="Copied $(TargetFileName) to $(HotDir)" />
 	</Target>
 </Project>

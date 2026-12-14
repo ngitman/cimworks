@@ -9,6 +9,9 @@
 		<!-- Ships with the game; used at runtime to give each reloaded assembly a unique name. -->
 		<Reference Include="Colossal.Mono.Cecil"><Private>false</Private></Reference>
 		<Reference Include="cohtml.Net"><Private>false</Private></Reference>
+		<!-- ReloadNotice draws its line of text with IMGUI. -->
+		<Reference Include="UnityEngine.IMGUIModule"><Private>false</Private></Reference>
+		<Reference Include="UnityEngine.TextRenderingModule"><Private>false</Private></Reference>
 		<!-- ExecutableAsset.isLocal: tells a Mods-folder build from a Paradox Mods copy. -->
 		<Reference Include="Colossal.IO.AssetDatabase"><Private>false</Private></Reference>
 	</ItemGroup>
