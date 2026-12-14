@@ -61,6 +61,7 @@ namespace HotReload
             }
             if (m_Reloader == null)
                 return;
+            m_Reloader.Tick();
             m_Timer += Time.unscaledDeltaTime;
             if (m_Timer < kPollSeconds)
                 return;

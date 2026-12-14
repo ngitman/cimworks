@@ -29,7 +29,7 @@ namespace HotReload
     /// 1 pause, 2 tear down old systems and bindings, 3 load the renamed assembly,
     /// 4 create the new systems via the module's own IMod.OnLoad, 5 reload the UI page, 6 resume.
     /// </summary>
-    internal sealed class Reloader
+    internal sealed partial class Reloader
     {
         sealed class HotModule
         {
@@ -113,16 +113,15 @@ namespace HotReload
                     Mod.Loud.ErrorFormat(e, "Not loading {0}: it could not be read as a .NET assembly. The running version is unchanged.", file);
                     return;
                 }
-                if (problems.Count > 0)
-                {
-                    Mod.Loud.ErrorFormat("Not loading {0}: {1}. The running version is unchanged.", file, string.Join("; ", problems));
-                    return;
-                }
                 string loadedByGame = PathOfGameLoadedMod(originalName);
                 if (loadedByGame != null)
                 {
-                    Mod.Loud.ErrorFormat("Not loading {0}: the game already loaded {1} as an ordinary mod from {2}. A hot module must "
-                        + "live only in the hot folder; remove that copy and restart the game.", file, originalName, loadedByGame);
+                    ReloadWholeMod(path, image, symbols, originalName, loadedByGame, timer);
+                    return;
+                }
+                if (problems.Count > 0)
+                {
+                    Mod.Loud.ErrorFormat("Not loading {0}: {1}. The running version is unchanged.", file, string.Join("; ", problems));
                     return;
                 }
 
@@ -246,7 +245,7 @@ namespace HotReload
 
         public void Unload(string path)
         {
-            if (!m_Modules.TryGetValue(path, out HotModule module))
+            if (UnloadWholeMod(path) || !m_Modules.TryGetValue(path, out HotModule module))
                 return;
             World.EntityManager.CompleteAllTrackedJobs();
             int bindingsBefore = CountBindings();
@@ -317,6 +316,21 @@ namespace HotReload
 
             // Every system whose type comes from this module's assembly, including ones created lazily.
             List<ComponentSystemBase> doomed = SystemsOf(module.Assembly);
+            Destroy(doomed);
+            RemoveGameEvents(module.Assembly, type => true);
+            m_Modules.Remove(module.Key);
+            return doomed.Count;
+        }
+
+        void RemoveGameEvents(Assembly assembly, Func<Type, bool> includes)
+        {
+            int left = GameEvents.RemoveSubscriptionsOf(World, type => type.Assembly == assembly && includes(type));
+            if (left > 0)
+                Mod.Log.WarnFormat("Removed {0} subscription(s) to game events that {1} left behind", left, assembly.GetName().Name);
+        }
+
+        void Destroy(List<ComponentSystemBase> doomed)
+        {
             Unschedule(new HashSet<ComponentSystemBase>(doomed));
 
             // Reverse creation order. UISystemBase.OnDestroy removes its bindings from the registry
@@ -327,8 +341,6 @@ namespace HotReload
                 try { World.DestroySystemManaged(doomed[i]); }
                 catch (Exception e) { Mod.Log.ErrorFormat(e, "Destroying {0} threw", doomed[i].GetType().FullName); }
             }
-            m_Modules.Remove(module.Key);
-            return doomed.Count;
         }
 
         void Unschedule(HashSet<ComponentSystemBase> doomed)

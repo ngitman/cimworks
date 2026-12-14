@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<OutputType>Library</OutputType>
+		<Case Condition="'$(Case)' == ''">V1</Case>
+		<DefineConstants>$(DefineConstants);$(Case)</DefineConstants>
+		<OutputPath>bin\$(Case)</OutputPath>
+		<IntermediateOutputPath>obj\$(Case)\</IntermediateOutputPath>
+	</PropertyGroup>
+	<ItemGroup>
+		<Reference Include="Unity.Mathematics"><Private>false</Private></Reference>
+		<Reference Include="Colossal.Mathematics"><Private>false</Private></Reference>
+	</ItemGroup>
+</Project>
