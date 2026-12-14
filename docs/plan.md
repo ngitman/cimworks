@@ -39,13 +39,28 @@ is in [spike-findings.md](spike-findings.md).
   appeared again after the reload, with no visible effect. `cs2dev` renamed to `cimworks`; the
   `%LOCALAPPDATA%\cs2dev` folders and `CS2DEV_*` variables keep their names until the mods that build into them can
   change at the same time.
+- **2026-12-13:** line numbers in hot modules' errors (the `.pdb` is rewritten with the renamed
+  DLL), a short on-screen notice after a reload, and no more UI page reload on an ordinary swap. The
+  `options.inputHintsType` error turned out to come from the **old** page: `View.Reload()` cuts it off from the game at
+  once but leaves it running for a second or more. New bindings now take over the old ones' subscribers instead.
+  Tested offline with the game's binding classes and Election Atlas's DLL. In the game, line numbers and the kept page
+  worked with the one-DLL sample (next point); a separate hot module hasn't been run in the game with them yet.
+- **2026-12-13/14, one-DLL mods:** a mod no longer has to be split. Passed in game with `samples/HotReload.ToyMod`: a normal
+  change (524 and 596 ms), rollback, a refused component change, and saving and loading afterwards. The test found a bug
+  that separate hot modules had too: after a failed `OnCreate`, the next city didn't load, because the dead system was still
+  subscribed to the game's load events. Fixed and repeated in game. Details: [one-dll.md](one-dll.md). Next: Election Atlas
+  as one DLL, on a branch.
+- **2026-12-13, UI hot swap prototype:** `src/cimworks-ui` swapped the sample's UI in the game without a page reload
+  (79 ms after sending), and kept an error inside the component that threw.
 
 ## Decisions already made
 
-- **C#, not Rust.** The loader is almost entirely calls into the game's managed APIs.
+- **C#, not Rust, for the loader.** It is almost entirely calls into the game's managed APIs. The UI tool is a separate
+  program that only watches files and talks to the page, and is in Rust.
+- **Cimworks does the splitting, not the mod** (2026-12-13). A mod stays one DLL; an author writes one attribute at most.
 - **Its own open-source repo**, not part of Election Atlas. No CS2 hot reloader exists that we could find.
-- **Not a mod dependency.** It's a dev-only tool: it reflects into private game fields, leaks every old
-  assembly until quit, and reloads the UI page. Players never install it, and the mod never references it.
+- **Not a mod dependency.** It's a dev-only tool: it reflects into private game fields, and leaks every old
+  assembly until quit. Players never install it, and the mod never references it.
 
 ## Step 1: in-game test of the proof of concept (gate)
 
@@ -89,14 +104,16 @@ Load a city. `$hot` is `%LOCALAPPDATA%\cs2dev\hot`; each command builds the toy 
 6. Quit normally: no exception in `Player.log`.
 
 - Roll back to the previous generation when a load fails.
-- Line numbers in stack traces (load the `.pdb` beside the DLL, renamed with the assembly).
+- Line numbers in stack traces: built 2026-12-13.
 - Several hot DLLs that reference each other.
 - Remove a module's Harmony patches on teardown.
 - Re-register settings and localization.
-- A hotkey, a toast on reload, and a build step that drops the DLL into the hot folder.
+- A notice on reload: built 2026-12-13. A hotkey, if it turns out to be needed.
 - Startup self-check: refuse to run if `UpdateSystem`'s private layout changed (exists in the spike; keep it).
 
 ## Step 3: adopt it in Election Atlas (about half a day)
+
+Done 2026-12-11 as described here. Meant to be undone once Election Atlas has reloaded as one DLL in the game.
 
 - **Core DLL** (ordinary mod, never reloaded): components, saved systems (`ElectionStoreSystem`, dev
   `SpikeSaveProbeSystem`), settings, localization, the release `IMod`.
@@ -151,7 +168,18 @@ known, dev mode must make sure the store copy is off. The options:
    (generalized from Election Atlas's `smoke.ps1`).
 6. **Release**: preflight, version bump, Release build, payload check, zip + hash, publish with a confirmation
    (generalized from Election Atlas's release script).
-7. **New-mod template**: core/hot split already set up, so new mods are hot-reloadable from day one.
+7. **New-mod template**: one DLL, with `[KeepOnReload]` and the hot build already set up.
+
+### Later: test mods without opening the game (idea, 2026-12-14, not started)
+
+Run the game's simulation as a background process with no window, load a save and a mod into it, step the simulation, and
+report PASS/FAIL. Mod logic could then be tested from the command line, without opening the game.
+
+- **Have:** `tests/one-dll/MonoHost` runs code on the game's own Mono runtime without the game. Unity's engine isn't
+  there, so systems and saves don't run.
+- **Find out first:** whether the game starts without graphics (Unity's `-batchmode -nographics`), given that it has to be
+  launched through Steam.
+- **Wouldn't cover:** anything on screen. UI still needs the game or a browser test.
 
 Form: a `cimworks` command (a .NET tool, so it's C# like the loader and installs with one `dotnet tool install`)
 plus the always-loaded dev mod (the loader, later with a small in-game dev panel).

@@ -47,7 +47,7 @@ namespace HotReload
                 return;
             }
             Directory.CreateDirectory(m_Dir);
-            m_Reloader = new Reloader(updateSystem);
+            m_Reloader = new Reloader(updateSystem, gameObject.AddComponent<ReloadNotice>().Show);
             Mod.Log.InfoFormat("Watching {0} for hot modules", m_Dir);
         }
 
@@ -61,6 +61,7 @@ namespace HotReload
             }
             if (m_Reloader == null)
                 return;
+            m_Reloader.Tick();
             m_Timer += Time.unscaledDeltaTime;
             if (m_Timer < kPollSeconds)
                 return;
@@ -92,9 +93,12 @@ namespace HotReload
                 if ((now - entry.Value).TotalSeconds < kSettleSeconds)
                     continue;
                 byte[] image;
+                byte[] symbols;
                 try
                 {
                     image = File.ReadAllBytes(entry.Key);
+                    string pdb = Path.ChangeExtension(entry.Key, ".pdb");
+                    symbols = File.Exists(pdb) ? File.ReadAllBytes(pdb) : null;
                 }
                 catch (IOException)
                 {
@@ -102,7 +106,7 @@ namespace HotReload
                     continue;
                 }
                 m_Pending.Remove(entry.Key);
-                m_Reloader.Reload(entry.Key, image);
+                m_Reloader.Reload(entry.Key, image, symbols);
             }
         }
 

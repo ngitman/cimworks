@@ -1,0 +1,26 @@
+<Project>
+	<!--
+		Builds a mod for a hot reload: the official toolchain's compile, without its Burst step and without deploying to the
+		Mods folder (which the running game holds open), and a copy to the loader's hot folder. Nothing in the mod's project
+		has to change; pass this file on the command line:
+		  dotnet build MyMod.csproj -p:CustomAfterMicrosoftCommonTargets=<this file> [-p:HotDir=<folder>]
+	-->
+	<PropertyGroup>
+		<HotDir Condition="'$(HotDir)' == ''">$(CS2_HOTRELOAD_DIR)</HotDir>
+		<HotDir Condition="'$(HotDir)' == ''">$(LOCALAPPDATA)\cs2dev\hot</HotDir>
+	</PropertyGroup>
+
+	<!-- Mod.targets turns its own steps off when NeedBuild is false, as it does for a listing-only update. -->
+	<Target Name="CimworksSkipDeploy" AfterTargets="BuildGetFullPaths">
+		<PropertyGroup>
+			<NeedBuild>false</NeedBuild>
+		</PropertyGroup>
+	</Target>
+
+	<!-- Only the mod itself, not the projects it references. The .pdb goes first: the loader reacts to the .dll. -->
+	<Target Name="CimworksCopyToHotDir" AfterTargets="Build" Condition="'$(ModTargetsFile)' != ''">
+		<Copy SourceFiles="$(TargetDir)$(TargetName).pdb" DestinationFolder="$(HotDir)" Condition="Exists('$(TargetDir)$(TargetName).pdb')" />
+		<Copy SourceFiles="$(TargetPath)" DestinationFolder="$(HotDir)" />
+		<Message Importance="high" Text="$(TargetFileName) -> $(HotDir)" />
+	</Target>
+</Project>

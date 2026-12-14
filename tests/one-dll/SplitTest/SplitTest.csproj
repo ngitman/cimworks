@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+	<ItemGroup>
+		<Compile Include="../../../src/HotReload.Loader/ModSplitter.cs" Link="ModSplitter.cs" />
+		<Reference Include="Colossal.Mono.Cecil"><Private>false</Private></Reference>
+	</ItemGroup>
+</Project>

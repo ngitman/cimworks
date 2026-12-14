@@ -8,16 +8,22 @@ Look through [Troubleshooting](docs/troubleshooting.md) first, then [open an iss
 
 ## Making a change
 
-1. Build the three projects. They need the game installed, except `cimworks`:
+1. Build the projects. They need the game installed, except `cimworks`:
 
    ```powershell
    dotnet build src/HotReload.Loader/HotReload.Loader.csproj
-   dotnet build samples/HotReload.ToyModule/HotReload.ToyModule.csproj
+   dotnet build samples/HotReload.ToyMod
+   dotnet build samples/HotReload.ToyModule
    dotnet build src/Cimworks
    ```
 
-2. If you changed the loader, try it in the game with the sample module, as in the [quick start](README.md#quick-start).
-3. Open a pull request that says what changed, why, and which game version you tested.
+   The UI tool is written in Rust: `cargo test --manifest-path src/cimworks-ui/Cargo.toml`.
+
+2. If you changed the loader, run `tests/one-dll/run.sh` in Git Bash. It runs on the game's own Mono runtime without
+   starting the game, and needs `CSII_MANAGEDPATH`. Every line with `PASS` or `RESTART` is as it should be.
+3. Then try it in the game with the sample mod, as in the [quick start](README.md#quick-start). `HotReload.ToyModule` tests
+   a separate hot module in the same way.
+4. Open a pull request that says what changed, why, and which game version you tested.
 
 Please never commit the game's DLLs or other files from the game: the projects reference them from your own install.
 
@@ -25,9 +31,7 @@ Please never commit the game's DLLs or other files from the game: the projects r
 
 Next up, roughly in order:
 
-- a hotkey and an in-game notice on reload
-- a fix for a harmless UI timing error after reloads
-- line numbers in errors from hot modules
+- one-DLL reloading with a full-size mod, and noticing changes in a mod's other DLLs
 - several hot DLLs that reference each other
 - settings and localization re-registration
 - removing Harmony patches on reload

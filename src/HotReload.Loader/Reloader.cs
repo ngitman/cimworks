@@ -11,6 +11,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.Serialization;
 using Colossal.Mono.Cecil;
+using Colossal.Mono.Cecil.Cil;
 using Colossal.Serialization.Entities;
 using Colossal.UI.Binding;
 using Game;
@@ -28,7 +29,7 @@ namespace HotReload
     /// 1 pause, 2 tear down old systems and bindings, 3 load the renamed assembly,
     /// 4 create the new systems via the module's own IMod.OnLoad, 5 reload the UI page, 6 resume.
     /// </summary>
-    internal sealed class Reloader
+    internal sealed partial class Reloader
     {
         sealed class HotModule
         {
@@ -39,6 +40,8 @@ namespace HotReload
             public Assembly Assembly;
             /// <summary>The DLL as built (not renamed). Kept so a failed reload can bring this build back.</summary>
             public byte[] Image;
+            /// <summary>The .pdb as built, or null if there was none.</summary>
+            public byte[] Symbols;
             public readonly List<IMod> Mods = new List<IMod>();
         }
 
@@ -72,19 +75,21 @@ namespace HotReload
         readonly UpdateSystem m_UpdateSystem;
         readonly Dictionary<string, HotModule> m_Modules = new Dictionary<string, HotModule>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, Assembly> m_LatestByOriginalName = new Dictionary<string, Assembly>(StringComparer.OrdinalIgnoreCase);
+        readonly Action<string> m_Notify;
         int m_Generation;
 
-        public Reloader(UpdateSystem updateSystem)
+        public Reloader(UpdateSystem updateSystem, Action<string> notify)
         {
             if (s_Systems == null || s_RefMap == null || s_IsDirty == null || s_DataSystem == null)
                 throw new InvalidOperationException("Game.UpdateSystem's private layout changed; this loader needs updating for this game version.");
             m_UpdateSystem = updateSystem;
+            m_Notify = notify;
             AppDomain.CurrentDomain.AssemblyResolve += ResolveHotReference;
         }
 
         World World => m_UpdateSystem.World;
 
-        public void Reload(string path, byte[] image)
+        public void Reload(string path, byte[] image, byte[] symbols)
         {
             var timer = Stopwatch.StartNew();
             string file = Path.GetFileName(path);
@@ -96,16 +101,22 @@ namespace HotReload
             {
                 // Validate and rename before touching the running module, so a bad build leaves it working.
                 string newName = NextName(path);
-                byte[] renamed;
+                RenamedModule renamed;
                 string originalName;
                 List<string> problems;
                 try
                 {
-                    renamed = Rename(image, newName, out originalName, out problems);
+                    renamed = Rename(image, symbols, newName, out originalName, out problems);
                 }
                 catch (Exception e)
                 {
                     Mod.Loud.ErrorFormat(e, "Not loading {0}: it could not be read as a .NET assembly. The running version is unchanged.", file);
+                    return;
+                }
+                string loadedByGame = PathOfGameLoadedMod(originalName);
+                if (loadedByGame != null)
+                {
+                    ReloadWholeMod(path, image, symbols, originalName, loadedByGame, timer);
                     return;
                 }
                 if (problems.Count > 0)
@@ -113,21 +124,16 @@ namespace HotReload
                     Mod.Loud.ErrorFormat("Not loading {0}: {1}. The running version is unchanged.", file, string.Join("; ", problems));
                     return;
                 }
-                string loadedByGame = PathOfGameLoadedMod(originalName);
-                if (loadedByGame != null)
-                {
-                    Mod.Loud.ErrorFormat("Not loading {0}: the game already loaded {1} as an ordinary mod from {2}. A hot module must "
-                        + "live only in the hot folder; remove that copy and restart the game.", file, originalName, loadedByGame);
-                    return;
-                }
 
                 World.EntityManager.CompleteAllTrackedJobs();
                 int bindingsBefore = CountBindings();
                 m_Modules.TryGetValue(path, out HotModule old);
+                UiHandover ui = old != null ? UiHandover.Capture(SnapshotBindings()) : null;
                 int destroyed = old != null ? Teardown(old) : 0; // 2.
+                ui?.OldBuildRemoved(SnapshotBindings());
                 int bindingsAfterTeardown = CountBindings();
 
-                HotModule module = TryLoad(path, originalName, newName, renamed, image, out Exception failure); // 3. + 4.
+                HotModule module = TryLoad(path, originalName, newName, renamed, image, symbols, out Exception failure); // 3. + 4.
                 if (module == null)
                 {
                     // The new build threw while loading and has been torn down. Bring the last good build back.
@@ -135,30 +141,32 @@ namespace HotReload
                     if (old != null)
                     {
                         string backName = NextName(path);
-                        HotModule back = TryLoad(path, old.OriginalName, backName, Rename(old.Image, backName, out _, out _),
-                            old.Image, out Exception backFailure);
+                        HotModule back = TryLoad(path, old.OriginalName, backName, Rename(old.Image, old.Symbols, backName, out _, out _),
+                            old.Image, old.Symbols, out Exception backFailure);
                         if (back != null)
                             outcome = $"Rolled back to the previous build ({old.Name}, now loaded as {backName}).";
                         else
                         {
+                            ui = null;
                             outcome = "The previous build failed to load again too, so nothing is loaded for it now.";
                             Mod.Log.ErrorFormat(Unwrap(backFailure), "Rolling {0} back to {1} failed", file, old.Name);
                         }
                     }
-                    ReloadUi();
+                    RefreshUi(ui);
                     Exception cause = Unwrap(failure);
                     Mod.Log.ErrorFormat(cause, "Hot reload of {0} as {1} failed; bindings {2}", file, newName,
                         $"{bindingsBefore} -> {bindingsAfterTeardown} -> {CountBindings()}");
-                    Mod.Loud.ErrorFormat("Hot reload of {0} failed: {1}: {2} {3}", file, cause.GetType().Name, cause.Message, outcome);
+                    Mod.Loud.ErrorFormat("Hot reload of {0} failed: {1}: {2}{3} {4}", file, cause.GetType().Name, cause.Message, SourceOf(cause), outcome);
                     return;
                 }
                 int created = SystemsOf(module.Assembly).Count;
 
-                ReloadUi(); // 5.
+                string page = RefreshUi(ui); // 5.
 
-                Mod.Log.InfoFormat("Reloaded {0} as {1} in {2} ms: destroyed {3} system(s), created {4}; bindings {5}",
+                Mod.Log.InfoFormat("Reloaded {0} as {1} in {2} ms: destroyed {3} system(s), created {4}; bindings {5}; {6}",
                     file, newName, timer.ElapsedMilliseconds, destroyed, created,
-                    $"{bindingsBefore} -> {bindingsAfterTeardown} -> {CountBindings()}");
+                    $"{bindingsBefore} -> {bindingsAfterTeardown} -> {CountBindings()}", page);
+                m_Notify(old != null ? $"Reloaded {originalName} ({timer.ElapsedMilliseconds} ms)" : $"Loaded {originalName}");
             }
             catch (Exception e)
             {
@@ -175,16 +183,18 @@ namespace HotReload
         /// Loads one generation. If anything throws (Assembly.Load, an IMod.OnLoad, a system's OnCreate, or the
         /// OnGameLoadingComplete replay), tears down whatever it had created and returns null.
         /// </summary>
-        HotModule TryLoad(string path, string originalName, string name, byte[] renamedImage, byte[] image, out Exception failure)
+        HotModule TryLoad(string path, string originalName, string name, RenamedModule renamed, byte[] image, byte[] symbols,
+            out Exception failure)
         {
             failure = null;
             m_LatestByOriginalName.TryGetValue(originalName, out Assembly previousLatest);
             List<IBinding> bindingsBefore = SnapshotBindings();
             try
             {
-                HotModule module = Load(path, originalName, renamedImage);
+                HotModule module = Load(path, originalName, renamed);
                 module.Name = name;
                 module.Image = image;
+                module.Symbols = symbols;
                 return module;
             }
             catch (Exception e)
@@ -222,18 +232,28 @@ namespace HotReload
 
         string NextName(string path) => $"{Path.GetFileNameWithoutExtension(path)}.hot{++m_Generation}";
 
+        /// <summary>" (File.cs:12)" for the innermost frame with line numbers, or an empty string.</summary>
+        static string SourceOf(Exception e)
+        {
+            foreach (StackFrame frame in new StackTrace(e, true).GetFrames() ?? new StackFrame[0])
+                if (!string.IsNullOrEmpty(frame.GetFileName()))
+                    return $" ({Path.GetFileName(frame.GetFileName())}:{frame.GetFileLineNumber()})";
+            return "";
+        }
+
         static Exception Unwrap(Exception e) => e is TargetInvocationException t && t.InnerException != null ? t.InnerException : e;
 
         public void Unload(string path)
         {
-            if (!m_Modules.TryGetValue(path, out HotModule module))
+            if (UnloadWholeMod(path) || !m_Modules.TryGetValue(path, out HotModule module))
                 return;
             World.EntityManager.CompleteAllTrackedJobs();
             int bindingsBefore = CountBindings();
             int destroyed = Teardown(module);
-            ReloadUi();
+            RefreshUi(null);
             Mod.Log.InfoFormat("Unloaded {0}: destroyed {1} system(s); bindings {2} -> {3}",
                 Path.GetFileName(path), destroyed, bindingsBefore, CountBindings());
+            m_Notify($"Unloaded {module.OriginalName}");
         }
 
         public void UnloadAll()
@@ -242,11 +262,11 @@ namespace HotReload
                 Teardown(m_Modules[key]);
         }
 
-        HotModule Load(string path, string originalName, byte[] renamedImage)
+        HotModule Load(string path, string originalName, RenamedModule renamed)
         {
             // Same call the game uses for every mod (ExecutableAsset.LoadAssemblyImpl). The old
             // assembly stays in memory: Mono cannot unload it.
-            Assembly assembly = Assembly.Load(renamedImage);
+            Assembly assembly = renamed.Symbols != null ? Assembly.Load(renamed.Image, renamed.Symbols) : Assembly.Load(renamed.Image);
             m_LatestByOriginalName[originalName] = assembly;
             var module = new HotModule { Key = path, OriginalName = originalName, Assembly = assembly };
             m_Modules[path] = module; // tracked before OnLoad, so a throw there is still torn down next time
@@ -296,6 +316,21 @@ namespace HotReload
 
             // Every system whose type comes from this module's assembly, including ones created lazily.
             List<ComponentSystemBase> doomed = SystemsOf(module.Assembly);
+            Destroy(doomed);
+            RemoveGameEvents(module.Assembly, type => true);
+            m_Modules.Remove(module.Key);
+            return doomed.Count;
+        }
+
+        void RemoveGameEvents(Assembly assembly, Func<Type, bool> includes)
+        {
+            int left = GameEvents.RemoveSubscriptionsOf(World, type => type.Assembly == assembly && includes(type));
+            if (left > 0)
+                Mod.Log.WarnFormat("Removed {0} subscription(s) to game events that {1} left behind", left, assembly.GetName().Name);
+        }
+
+        void Destroy(List<ComponentSystemBase> doomed)
+        {
             Unschedule(new HashSet<ComponentSystemBase>(doomed));
 
             // Reverse creation order. UISystemBase.OnDestroy removes its bindings from the registry
@@ -306,8 +341,6 @@ namespace HotReload
                 try { World.DestroySystemManaged(doomed[i]); }
                 catch (Exception e) { Mod.Log.ErrorFormat(e, "Destroying {0} threw", doomed[i].GetType().FullName); }
             }
-            m_Modules.Remove(module.Key);
-            return doomed.Count;
         }
 
         void Unschedule(HashSet<ComponentSystemBase> doomed)
@@ -351,6 +384,31 @@ namespace HotReload
             return result;
         }
 
+        /// <summary>
+        /// Puts the UI page back in step with the bindings that exist now: by handing the old build's subscriptions to
+        /// the new one where possible, or else by reloading the page. Returns what it did, for the log.
+        /// </summary>
+        string RefreshUi(UiHandover ui)
+        {
+            // The panel's own sections only refresh on request; a section created just now has never been asked.
+            World.GetExistingSystemManaged<SelectedInfoUISystem>()?.SetDirty();
+
+            string reason = "there was no previous build to take over from";
+            if (ui != null)
+            {
+                try { reason = ui.TransferTo(SnapshotBindings()); }
+                catch (Exception e)
+                {
+                    reason = "taking over its subscriptions threw";
+                    Mod.Log.ErrorFormat(Unwrap(e), "Handing the UI page over to the new build threw; reloading the page instead");
+                }
+            }
+            if (reason == null)
+                return "UI page kept";
+            ReloadUi();
+            return $"UI page reloaded ({reason})";
+        }
+
         static void ReloadUi()
         {
             // What Colossal.UI.UILiveReload does on a page change. On reload, cohtml raises
@@ -390,7 +448,28 @@ namespace HotReload
             return GameManager.instance?.userInterface?.bindings is CompositeBinding registry ? registry.bindings.Count() : -1;
         }
 
-        static byte[] Rename(byte[] image, string newName, out string originalName, out List<string> problems)
+        struct RenamedModule
+        {
+            public byte[] Image;
+            public byte[] Symbols; // portable PDB matching Image, or null
+        }
+
+        static RenamedModule Rename(byte[] image, byte[] symbols, string newName, out string originalName, out List<string> problems)
+        {
+            if (symbols != null)
+            {
+                // Without the .pdb a module still works; its errors only lose their line numbers. A .pdb left over from
+                // another build, or in the old Windows-only format, must not stop a reload.
+                try { return RenameCore(image, symbols, newName, out originalName, out problems); }
+                catch (Exception e)
+                {
+                    Mod.Log.WarnFormat("No line numbers for {0}: its .pdb can't be used ({1}: {2})", newName, e.GetType().Name, e.Message);
+                }
+            }
+            return RenameCore(image, null, newName, out originalName, out problems);
+        }
+
+        static RenamedModule RenameCore(byte[] image, byte[] symbols, string newName, out string originalName, out List<string> problems)
         {
             // Mono hands back the already-loaded assembly when a byte[] load has the same name, so
             // each generation gets a unique name. That also changes the Burst hash, so a stale Burst
@@ -402,6 +481,12 @@ namespace HotReload
             var resolver = new DefaultAssemblyResolver();
             resolver.AddSearchDirectory(Path.GetDirectoryName(typeof(UpdateSystem).Assembly.Location));
             var parameters = new ReaderParameters(ReadingMode.Deferred) { AssemblyResolver = resolver };
+            if (symbols != null)
+            {
+                parameters.ReadSymbols = true;
+                parameters.SymbolReaderProvider = new PortablePdbReaderProvider();
+                parameters.SymbolStream = new MemoryStream(symbols);
+            }
             using (resolver)
             using (var input = new MemoryStream(image))
             using (AssemblyDefinition definition = AssemblyDefinition.ReadAssembly(input, parameters))
@@ -418,10 +503,19 @@ namespace HotReload
                 }
                 definition.Name.Name = newName;
                 definition.MainModule.Name = newName + ".dll";
+                // The rewritten module gets a new id and new method numbers, so its .pdb is rewritten with it.
                 using (var output = new MemoryStream())
+                using (var symbolOutput = new MemoryStream())
                 {
-                    definition.Write(output);
-                    return output.ToArray();
+                    var writer = new WriterParameters();
+                    if (symbols != null)
+                    {
+                        writer.WriteSymbols = true;
+                        writer.SymbolWriterProvider = new PortablePdbWriterProvider();
+                        writer.SymbolStream = symbolOutput;
+                    }
+                    definition.Write(output, writer);
+                    return new RenamedModule { Image = output.ToArray(), Symbols = symbols != null ? symbolOutput.ToArray() : null };
                 }
             }
         }

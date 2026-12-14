@@ -6,11 +6,16 @@
 |---|---|
 | No `HotReload.log`, or no `Watching …` line | Check the loader is in `Mods\HotReloadLoader` and that you started the game through Steam. |
 | `Hot reload is off: the hot folder … is inside the game's user-data folder` | Point `CS2_HOTRELOAD_DIR` outside it, or unset it to use the default. |
-| `Not loading X: the game already loaded X as an ordinary mod from …` | Remove that copy (usually from your mod folder) and restart the game. |
+| `X needs a game restart: …` | The message names the change that can't be swapped in. The old version keeps running. [What needs a restart](hot-reloadable-mods.md#what-reloads-and-what-doesnt). |
+| `Not reloading X: … was replaced while the game was running` | The copy in `Mods` is no longer the one the game started with, so the loader can't compare. Restart, and send new builds to the hot folder only. |
+| `Not reloading X: … calls UpdateAt<…> with a phase that isn't a constant` | Write the `SystemUpdatePhase` directly in `OnLoad`. |
+| An old version of your mod runs after a restart | A build is still in the hot folder, and replaces the one in `Mods` at startup. Delete it. |
+| Your data is gone after a reload | Put `[KeepOnReload]` on the system that holds it. [How](hot-reloadable-mods.md#keep-data-across-a-reload). |
 | `X is loaded twice: a local build from the Mods folder and the Paradox Mods copy` | Switch to a playset with the store copy disabled, or run `cimworks mode store`. Restart. |
 | `Game.UpdateSystem's private layout changed` | A game update changed what the loader relies on. Check for a newer version of this repo, or open an issue. |
 | Nothing happens after a build | The loader waits for the file to stop changing (about a second). Check the DLL actually landed in the hot folder. |
-| An error in your hot module has no line numbers | Expected for now: the loader doesn't load your module's `.pdb`. |
+| An error in a reloaded build has no line numbers | Copy the `.pdb` to the hot folder too, before or together with the DLL, and build with `<DebugType>portable</DebugType>`. `HotReload.log` has a `No line numbers for X` line if the `.pdb` was there but didn't fit. |
+| `'options.inputHintsType.update' was not called before getValueUnsafe!` in `UI.log` | Harmless: the game's old UI page complaining while a new one loads. See [Keeping the UI page](how-it-works.md#keeping-the-ui-page). |
 
 Still stuck? [Open an issue](https://github.com/ngitman/cimworks/issues) with your game version and `HotReload.log`. Check the log for anything private first, such as your Windows user name in file paths.
 
