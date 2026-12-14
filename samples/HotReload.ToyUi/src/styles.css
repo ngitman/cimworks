@@ -1,0 +1,9 @@
+.hot-toy-badge {
+  margin: 10rem;
+  padding: 8rem 14rem;
+  border-radius: 4rem;
+  font-size: 16rem;
+  color: white;
+  background-color: rgba(20, 90, 160, 0.9);
+  pointer-events: auto;
+}
