@@ -3,6 +3,7 @@
 // With the additional permission in LICENSE-EXCEPTION.md (combining with Cities: Skylines II and its libraries).
 
 using Cimworks;
+using Cimworks.Release;
 
 // cimworks: dev tools for Cities: Skylines II modders.
 var rest = new List<string>();
@@ -37,14 +38,22 @@ switch (command)
             ? "Launching through Steam (Steam asks you to allow the extra arguments)."
             : "Launching through Steam with the game's Steam launch options.");
         return 0;
+    case "release":
+        return ReleaseCommand.Run(commandArgs, paths, Console.IsInputRedirected ? null : question =>
+        {
+            Console.Write(question);
+            return Console.ReadLine();
+        });
     default:
-        Console.WriteLine("""
+        Console.WriteLine($"""
             cimworks: dev tools for Cities: Skylines II modders
 
               cimworks mode               which copy of each local mod the game will load
               cimworks mode dev [mod...]  move stashed local builds back into Mods (all if none named)
               cimworks mode store [mod...] move local builds out of Mods into the stash (all if none named)
               cimworks launch [flags]     start the game through Steam
+
+            {ReleaseCommand.Help}
 
             Dev mode needs a playset with the store copies disabled (e.g. "Dev"); switch playsets in the
             launcher or the game's Playsets menu. cimworks reads playsets but never changes them.

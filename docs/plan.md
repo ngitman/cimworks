@@ -130,7 +130,7 @@ Decided 2026-12-12: one tool with two parts, not separate products.
 - **Cimworks Dev**, everything while you work on a mod: hot reload, dev/store switching, launch, logs, smoke tests, and a
   new-mod template. Today: the first three.
 - **Cimworks Release**, everything to ship it: checks, packaging, versioning and the Paradox Mods upload, which always
-  asks for confirmation. Today: nothing here; it exists only as Election Atlas's `tools/release.ps1`.
+  asks for confirmation. Today: `cimworks release` ([releasing.md](releasing.md)), not yet used for a real upload.
 
 "Core" isn't used for either, because in these docs it means the half of a mod that never reloads. Cimworks gives mods
 no base classes or DLL to reference. Code that split mods need (such as running the hot module's setup after the
@@ -168,7 +168,8 @@ known, dev mode must make sure the store copy is off. The options:
 5. **Smoke tests**: a flag file turns on a Debug-only self-test that logs PASS/FAIL per check
    (generalized from Election Atlas's `smoke.ps1`).
 6. **Release**: preflight, version bump, Release build, payload check, zip + hash, publish with a confirmation
-   (generalized from Election Atlas's release script).
+   (generalized from Election Atlas's release script). **Built 2026-12-14** as `cimworks release`; `tests/release` runs it
+   against stand-ins for the toolchain and the publisher. Next: a first real upload, then GitHub releases and UI-only mods.
 7. **New-mod template**: one DLL, with `[KeepOnReload]` and the hot build already set up.
 
 ### Later: test mods without opening the game (idea, 2026-12-14, not started)
