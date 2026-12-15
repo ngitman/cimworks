@@ -90,7 +90,7 @@ Next, [set up your own mod](docs/hot-reloadable-mods.md).
 ## Good to know
 
 - **Your players never need this.** You ship your mod as usual; nothing in it refers to Cimworks.
-- **Reloading a one-DLL mod is new.** It passed an in-game test with the sample mod, including saving and loading, but no larger mod has used it in the game yet.
+- **Reloading a one-DLL mod is new.** It passed in-game tests with the sample mod and one full-size mod, including saving and loading. Other mods may still turn up problems.
 - **Some things still need a restart:** component types, settings, localization and Harmony patches. [See the full list](docs/hot-reloadable-mods.md#what-reloads-and-what-doesnt).
 - **Reloaded jobs run without Burst,** so measure performance in a normal build.
 

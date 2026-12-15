@@ -48,8 +48,9 @@ is in [spike-findings.md](spike-findings.md).
 - **2026-12-13/14, one-DLL mods:** a mod no longer has to be split. Passed in game with `samples/HotReload.ToyMod`: a normal
   change (524 and 596 ms), rollback, a refused component change, and saving and loading afterwards. The test found a bug
   that separate hot modules had too: after a failed `OnCreate`, the next city didn't load, because the dead system was still
-  subscribed to the game's load events. Fixed and repeated in game. Details: [one-dll.md](one-dll.md). Next: Election Atlas
-  as one DLL, on a branch.
+  subscribed to the game's load events. Fixed and repeated in game. Details: [one-dll.md](one-dll.md).
+- **2026-12-14, first full-size one-DLL mod:** passed in game, with no changes to the loader. Details:
+  [one-dll.md](one-dll.md#in-the-game).
 - **2026-12-13, UI hot swap prototype:** `src/cimworks-ui` swapped the sample's UI in the game without a page reload
   (79 ms after sending), and kept an error inside the component that threw.
 
@@ -113,7 +114,7 @@ Load a city. `$hot` is `%LOCALAPPDATA%\cs2dev\hot`; each command builds the toy 
 
 ## Step 3: adopt it in Election Atlas (about half a day)
 
-Done 2026-12-11 as described here. Meant to be undone once Election Atlas has reloaded as one DLL in the game.
+Done 2026-12-11 as described here. No longer needed: a full-size mod now reloads as one DLL.
 
 - **Core DLL** (ordinary mod, never reloaded): components, saved systems (`ElectionStoreSystem`, dev
   `SpikeSaveProbeSystem`), settings, localization, the release `IMod`.
