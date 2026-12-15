@@ -5,7 +5,7 @@
 How the loader reloads an ordinary mod, and what has been tested. To set up a mod, see
 [Make your mod hot-reloadable](hot-reloadable-mods.md).
 
-**Status:** works in the game with a sample mod; not yet tried there with a full-size one.
+**Status:** works in the game with a sample mod and with one full-size mod.
 
 A mod stays one project and one DLL. The game loads it as usual. When a newer build of the same DLL lands in the hot
 folder, the loader replaces the mod's systems, UI bindings and everything they use.
@@ -85,5 +85,13 @@ Second run, 2026-12-14, with that fix:
 - The save written by `V2` loaded in a fresh start with the original `V1`, before any reload, with its data.
 - `V2`, then `FAIL`, then save, then load in the same session: no error, and the data was there.
 
-**Not checked in the game:** Election Atlas as one DLL, deleting the DLL from the hot folder to go back to startup, and a
-start with the loader's DLL removed. In the fresh start above the loader was there but had not reloaded anything.
+Third run, 2026-12-14, with a full-size mod as one DLL in a loaded city:
+
+- The first reload of the session threw in an `OnCreate`. The popup named the file and line, and the previous version came
+  back with its data and kept working.
+- Four reloads then succeeded, in 168 to 348 ms. Every binding came back each time, and the UI page was kept.
+- Open panels stayed as they were, and the mod's section in the selected-object panel appeared once.
+- Work that was under way when the reload came carried on, or started again and finished.
+- Saving and loading after the reloads kept the data. The same save then loaded in a fresh start with the loader removed.
+
+**Not checked in the game:** deleting the DLL from the hot folder to go back to startup.

@@ -7,7 +7,7 @@ runs and which have to stay, and tells you when a change needs a restart.
 
 > [!NOTE]
 > Reloading a one-DLL mod is new. It passed an in-game test with the [sample mod](../samples/HotReload.ToyMod) on game
-> 1.7.0, including saving and loading, but no larger mod has used it in the game yet. Test on a copy of your save.
+> 1.7.0, including saving and loading, and then with one full-size mod. Test on a copy of your save.
 
 ## Set it up
 
@@ -95,7 +95,7 @@ described below. These hold either way:
 
 ## The other way: split the mod yourself
 
-You can also put the part that reloads in a DLL of its own. This is how Election Atlas does it today. It's more work, but
+You can also put the part that reloads in a DLL of its own. It's more work, but
 the hot module's `OnLoad` and `OnDispose` really run on every reload.
 
 | | **Core** (never reloaded) | **Hot module** (reloaded on every build) |
