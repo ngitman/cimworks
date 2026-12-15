@@ -13,6 +13,7 @@
 		<Version>0.1.0</Version>
 	</PropertyGroup>
 	<ItemGroup>
+		<InternalsVisibleTo Include="ReleaseTest" />
 		<!-- Reads a copy of the Paradox launcher's database to see playsets. Never writes to it. -->
 		<PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
 	</ItemGroup>

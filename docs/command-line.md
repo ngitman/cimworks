@@ -27,6 +27,8 @@ kept as `Name.yyyyMMdd-HHmmss`), and it refuses to move anything while the game 
 
 If a local build and its store copy do load together, the loader shows an error in game at startup.
 
+`cimworks release` builds and uploads a mod: see [Releasing a mod](releasing.md).
+
 To run it as plain `cimworks` from any folder, install it as a .NET tool:
 
 ```powershell

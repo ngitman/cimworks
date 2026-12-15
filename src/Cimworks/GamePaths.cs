@@ -27,6 +27,13 @@ sealed class GamePaths
     public string Stash { get; }
     public string LauncherDb => Path.Combine(UserData, "launcher-v2.sqlite");
 
+    /// <summary>The installed game's version, such as "1.7.0f1", which the game writes at startup. Null if unknown.</summary>
+    public string? GameVersion()
+    {
+        string file = Path.Combine(UserData, "version");
+        return File.Exists(file) ? File.ReadAllText(file).Split(' ', 2)[0].Trim() is { Length: > 0 } version ? version : null : null;
+    }
+
     public static GamePaths Resolve(string? overridePath, string? stashOverride = null)
     {
         string? dir = overridePath;
