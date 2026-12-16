@@ -1,6 +1,14 @@
 [← Back to the README](../README.md)
 
-# The cimworks command: dev build or store copy
+# The cimworks command
+
+- [Dev build or store copy](#dev-build-or-store-copy)
+- [Following your mod's logs](#following-your-mods-logs)
+- [Installing it](#installing-it)
+
+`cimworks release`, which builds and uploads a mod, has [its own page](releasing.md).
+
+## Dev build or store copy
 
 If your mod is published on Paradox Mods and you're subscribed to it, the game would load both your local build and
 the store copy. `cimworks` keeps that straight:
@@ -27,9 +35,50 @@ kept as `Name.yyyyMMdd-HHmmss`), and it refuses to move anything while the game 
 
 If a local build and its store copy do load together, the loader shows an error in game at startup.
 
-`cimworks release` builds and uploads a mod: see [Releasing a mod](releasing.md).
+## Following your mod's logs
+
+`cimworks logs` shows everything the game's logs say about your mod in one window, and adds new lines as they come:
+
+- your mod's own logs: `MyMod.log` and any `MyMod.<something>.log`
+- what the hot reloader says about your mod, and any trouble with the reloader itself
+- errors in `Player.log` that name your mod, such as exceptions nobody caught
+
+The viewer is a small Rust program, so build it once first. You need [Rust](https://rustup.rs):
+
+```powershell
+cargo build --release --manifest-path src/cimworks-logs/Cargo.toml
+```
+
+Then start it before the game or while it runs. Ctrl+C stops it.
+
+```powershell
+dotnet run --project src/Cimworks -- logs          # the only local mod in your Mods folder
+dotnet run --project src/Cimworks -- logs MyMod    # any mod, by the name of its log
+```
+
+```
+20:40:02 [HotReload] Reloaded MyMod.dll as MyMod.hot2 in 168 ms: destroyed 11 system(s), created 11
+20:40:05 [MyMod.Mod] WARN No save data, starting fresh
+         [SceneFlow] CRITICAL System update error during GameSimulation->WheelSystem: System.Exception: flat tire
+      at MyMod.WheelSystem.OnUpdate () [0x00001] in WheelSystem.cs:12
+    (the same 499 more times)
+```
+
+`Player.log` doesn't say when something happened, so its errors have no time.
+
+| Option | What it does |
+|---|---|
+| `--lines <n>` | Shows this many earlier entries first (default: 30) |
+| `--once` | Stops after those instead of following |
+| `--all-errors` | Shows every error in `Player.log` and from the reloader. Use it when something breaks and no error names your mod |
+
+It only reads the logs, and never holds them open, so it doesn't get in the game's way.
+
+## Installing it
 
 To run it as plain `cimworks` from any folder, install it as a .NET tool:
+
+To include `cimworks logs`, build its viewer first, as above.
 
 ```powershell
 dotnet pack src/Cimworks -o bin

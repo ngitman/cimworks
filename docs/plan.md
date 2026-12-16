@@ -58,6 +58,9 @@ is in [spike-findings.md](spike-findings.md).
 
 - **C#, not Rust, for the loader.** It is almost entirely calls into the game's managed APIs. The UI tool is a separate
   program that only watches files and talks to the page, and is in Rust.
+- **The `cimworks` command stays C#** (2026-12-15). Porting it to Rust was considered and dropped: it would do the same
+  and need libraries for what .NET has built in. New parts that can be a program of their own may be Rust, like
+  `cimworks-logs`.
 - **Cimworks does the splitting, not the mod** (2026-12-13). A mod stays one DLL; an author writes one attribute at most.
 - **Its own open-source repo**, not part of Election Atlas. No CS2 hot reloader exists that we could find.
 - **Not a mod dependency.** It's a dev-only tool: it reflects into private game fields, and leaks every old
@@ -128,7 +131,7 @@ Done 2026-12-11 as described here. No longer needed: a full-size mod now reloads
 Decided 2026-12-12: one tool with two parts, not separate products.
 
 - **Cimworks Dev**, everything while you work on a mod: hot reload, dev/store switching, launch, logs, smoke tests, and a
-  new-mod template. Today: the first three.
+  new-mod template. Today: the first four.
 - **Cimworks Release**, everything to ship it: checks, packaging, versioning and the Paradox Mods upload, which always
   asks for confirmation. Today: `cimworks release` ([releasing.md](releasing.md)), not yet used for a real upload.
 
@@ -164,7 +167,9 @@ known, dev mode must make sure the store copy is off. The options:
 1. **Hot reloader**: this repo's loader (steps 1–2 above).
 2. **Mode switcher**: above.
 3. **Launch**: build, deploy, launch through Steam with dev flags, continue the last save.
-4. **Logs**: one live view of the mod's log plus `Player.log` exceptions, filtered to that mod.
+4. **Logs**: one live view of the mod's log plus `Player.log` exceptions, filtered to that mod. **Built 2026-12-15** as
+   `cimworks logs` (`src/cimworks-logs`, Rust). Tested on copies of real logs and with a pretend game session; not yet
+   next to the running game.
 5. **Smoke tests**: a flag file turns on a Debug-only self-test that logs PASS/FAIL per check
    (generalized from Election Atlas's `smoke.ps1`).
 6. **Release**: preflight, version bump, Release build, payload check, zip + hash, publish with a confirmation

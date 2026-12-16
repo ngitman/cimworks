@@ -1,0 +1,14 @@
+[package]
+name = "cimworks-logs"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Follows a Cities: Skylines II mod's logs while the game runs (started by `cimworks logs`)"
+publish = false
+
+# No dependencies on purpose: it builds offline, and there is nothing else to trust.
+[dependencies]
+
+[profile.release]
+strip = true
+lto = true

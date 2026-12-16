@@ -17,7 +17,8 @@ Look through [Troubleshooting](docs/troubleshooting.md) first, then [open an iss
    dotnet build src/Cimworks
    ```
 
-   The UI tool is written in Rust: `cargo test --manifest-path src/cimworks-ui/Cargo.toml`.
+   The UI tool and the log viewer are written in Rust: `cargo test --manifest-path src/cimworks-ui/Cargo.toml`, and the
+   same with `src/cimworks-logs`.
 
 2. If you changed the loader, run `tests/one-dll/run.sh` in Git Bash. It runs on the game's own Mono runtime without
    starting the game, and needs `CSII_MANAGEDPATH`. Every line with `PASS` or `RESTART` is as it should be.
@@ -37,6 +38,6 @@ Next up, roughly in order:
 - several hot DLLs that reference each other
 - settings and localization re-registration
 - removing Harmony patches on reload
-- growing the `cimworks` command: logs, smoke tests and a new-mod template, then GitHub releases and UI-only mods for `cimworks release`
+- growing the `cimworks` command: smoke tests and a new-mod template, then GitHub releases and UI-only mods for `cimworks release`
 
 Details and status: [docs/plan.md](docs/plan.md).

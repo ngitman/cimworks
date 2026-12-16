@@ -33,6 +33,8 @@ finds anywhere in there at startup, not only in `Mods`. Both tools refuse a fold
 
 ### Logs
 
+[`cimworks logs`](command-line.md#following-your-mods-logs) shows what all of these say about one mod, while the game runs.
+
 In the user-data folder's `Logs`:
 
 - `HotReload.log`: every load, teardown and reload, with timings and binding counts, and full stack traces.
