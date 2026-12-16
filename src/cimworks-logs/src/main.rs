@@ -30,7 +30,8 @@ Usage: cimworks logs [mod] [options]
 Shows what a mod logged, what the hot reloader says about it and its errors in Player.log, then
 follows them until you press Ctrl+C. Without a name, it takes the one mod in your Mods folder.
 
-  --lines <n>    how many earlier entries to show first (default: 30)
+  --lines <n>    how many of the latest entries to show first (default: 30), after up to as many
+                 warnings and errors from before those
   --once         stop after those instead of following
   --all-errors   show every error in Player.log and from the hot reloader, not only those that
                  name the mod";
@@ -188,6 +189,9 @@ struct Log {
     splitter: Splitter,
 }
 
+/// An entry that was there before we started: its time, the log's label and the entry.
+type Earlier = (String, String, Entry);
+
 struct View<'a> {
     options: &'a Options,
     name: &'a str,
@@ -294,8 +298,8 @@ impl<'a> View<'a> {
 
     /// What's in the logs already, in the order it happened. Player.log doesn't say when, so its errors come last.
     fn show_earlier(&mut self) -> io::Result<()> {
-        let mut timed: Vec<(String, String, Entry)> = Vec::new();
-        let mut errors: Vec<(String, String, Entry)> = Vec::new();
+        let mut timed: Vec<Earlier> = Vec::new();
+        let mut errors: Vec<Earlier> = Vec::new();
         let mut logs = std::mem::take(&mut self.logs);
         for log in &mut logs {
             let mut entries: Vec<Entry> = Vec::new();
@@ -328,16 +332,31 @@ impl<'a> View<'a> {
         self.logs = logs;
         timed.sort_by(|a, b| a.0.cmp(&b.0));
 
-        self.show_last(timed)?;
-        if !errors.is_empty() && self.options.lines > 0 {
-            writeln!(self.out, "-- Errors in Player.log, which doesn't say when")?;
-            self.show_last(errors)?;
+        // A chatty log would push the one warning that matters out of the latest entries.
+        let latest = timed.split_off(self.start_of_last(&timed));
+        timed.retain(|(_, _, entry)| entry.is_error() || entry.is_warning());
+        let trouble = timed.split_off(self.start_of_last(&timed));
+        if !trouble.is_empty() {
+            self.heading(if timed.is_empty() {
+                "Earlier warnings and errors"
+            } else {
+                "Earlier warnings and errors, without the oldest"
+            })?;
+            self.show_all(trouble)?;
+            self.heading("Latest entries")?;
+        }
+        self.show_all(latest)?;
+
+        let errors = errors.split_off(self.start_of_last(&errors));
+        if !errors.is_empty() {
+            self.heading("Errors in Player.log, which doesn't say when")?;
+            self.show_all(errors)?;
         }
         Ok(())
     }
 
-    /// Shows the last of these entries. One that came several times in a row counts once.
-    fn show_last(&mut self, entries: Vec<(String, String, Entry)>) -> io::Result<()> {
+    /// Where the last `--lines` of these entries start. One that came several times in a row counts once.
+    fn start_of_last(&self, entries: &[Earlier]) -> usize {
         let mut left = self.options.lines;
         let mut start = entries.len();
         while start > 0 {
@@ -352,10 +371,20 @@ impl<'a> View<'a> {
             }
             start -= 1;
         }
-        for (_, label, mut entry) in entries.into_iter().skip(start) {
+        start
+    }
+
+    fn show_all(&mut self, entries: Vec<Earlier>) -> io::Result<()> {
+        for (_, label, mut entry) in entries {
             self.show(&label, &mut entry)?;
         }
         self.note_repeats()
+    }
+
+    fn heading(&mut self, text: &str) -> io::Result<()> {
+        // What comes next is shown in full, even if it repeats the entry above the heading.
+        self.last = None;
+        writeln!(self.out, "-- {text}")
     }
 
     fn show_new(&mut self) -> io::Result<()> {

@@ -68,7 +68,7 @@ dotnet run --project src/Cimworks -- logs MyMod    # any mod, by the name of its
 
 | Option | What it does |
 |---|---|
-| `--lines <n>` | Shows this many earlier entries first (default: 30) |
+| `--lines <n>` | Shows this many of the latest entries first (default: 30), after up to as many warnings and errors from before those |
 | `--once` | Stops after those instead of following |
 | `--all-errors` | Shows every error in `Player.log` and from the reloader. Use it when something breaks and no error names your mod |
 
