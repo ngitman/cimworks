@@ -100,7 +100,7 @@ Next, [set up your own mod](docs/hot-reloadable-mods.md).
 | Page | What's in it |
 | --- | --- |
 | [Make your mod hot-reloadable](docs/hot-reloadable-mods.md) | Setup, keeping data, what reloads and what doesn't, tips from a real mod |
-| [The cimworks command](docs/command-line.md) | Switching between your dev build and the store copy |
+| [The cimworks command](docs/command-line.md) | Switching between your dev build and the store copy, and following your mod's logs |
 | [Releasing a mod](docs/releasing.md) | Checking, packaging and uploading to Paradox Mods |
 | [Troubleshooting](docs/troubleshooting.md) | Common messages, plus folders, settings and logs |
 | [How it works](docs/how-it-works.md) | What happens during a reload, and how rollback works |
@@ -111,7 +111,7 @@ Next, [set up your own mod](docs/hot-reloadable-mods.md).
 
 ## License
 
-- The loader (`src/HotReload.Loader`), `cimworks` (`src/Cimworks`), `cimworks-ui` (`src/cimworks-ui`), the tests and the docs: **GNU GPL v3 or later**
+- The loader (`src/HotReload.Loader`), `cimworks` (`src/Cimworks`), `cimworks-logs` (`src/cimworks-logs`), `cimworks-ui` (`src/cimworks-ui`), the tests and the docs: **GNU GPL v3 or later**
   ([LICENSE](LICENSE)), with an [additional permission](LICENSE-EXCEPTION.md) to combine them with Cities: Skylines II
   and its libraries. Changed versions you distribute must stay open under the same terms.
 - `samples/`: **MIT** ([samples/LICENSE](samples/LICENSE)). Copy it into your own mods freely.

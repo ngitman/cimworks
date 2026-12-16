@@ -38,6 +38,8 @@ switch (command)
             ? "Launching through Steam (Steam asks you to allow the extra arguments)."
             : "Launching through Steam with the game's Steam launch options.");
         return 0;
+    case "logs":
+        return LogsCommand.Run(commandArgs, paths);
     case "release":
         return ReleaseCommand.Run(commandArgs, paths, Console.IsInputRedirected ? null : question =>
         {
@@ -52,6 +54,7 @@ switch (command)
               cimworks mode dev [mod...]  move stashed local builds back into Mods (all if none named)
               cimworks mode store [mod...] move local builds out of Mods into the stash (all if none named)
               cimworks launch [flags]     start the game through Steam
+              cimworks logs [mod]         follow a mod's logs and errors while the game runs (more: cimworks logs --help)
 
             {ReleaseCommand.Help}
 

@@ -17,4 +17,9 @@
 		<!-- Reads a copy of the Paradox launcher's database to see playsets. Never writes to it. -->
 		<PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
 	</ItemGroup>
+	<ItemGroup>
+		<!-- `cimworks logs` starts this Rust program. Without it, everything else still builds and works. -->
+		<None Include="..\cimworks-logs\target\release\cimworks-logs.exe" Condition="Exists('..\cimworks-logs\target\release\cimworks-logs.exe')"
+			Link="cimworks-logs.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+	</ItemGroup>
 </Project>
