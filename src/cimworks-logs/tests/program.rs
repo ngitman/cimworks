@@ -128,12 +128,56 @@ fn shows_what_concerns_the_mod_in_order() {
     assert!(output.status.success());
 
     let last = text(&data.run(&["mymod", "--once", "--lines", "1"]).stdout);
-    assert!(last.contains("MyMod ready") && !last.contains("Duplicate mod check"));
+    assert!(last.contains("MyMod ready") && !last.contains("Reloaded MyMod.dll"));
     assert!(last.contains("NullReferenceException") && last.contains("1 more time"));
+    assert!(data.run(&["--once", "--lines", "0"]).stdout.is_empty());
 
     let all = text(&data.run(&["--once", "--all-errors"]).stdout);
     assert!(all.contains("someone else's") && all.contains("Exception: not ours"));
     assert!(!all.contains("already in the mod's own log"));
+}
+
+#[test]
+fn a_chatty_log_does_not_hide_a_warning() {
+    let data = UserData::new("chatty");
+    let entry = |second: u32, level: &str, text: &str| {
+        format!("[2026-12-14 10:00:{second:02},000] [{level}]  {text}\n")
+    };
+    let mut log = entry(1, "ERROR", "an old error") + "Exception: with its cause\n";
+    // The same warning, with something else in between every time.
+    for second in 2..5 {
+        log += &entry(second, "WARN", "can't read this save");
+        log += &entry(second, "INFO", "loading");
+    }
+    for second in 10..40 {
+        log += &entry(second, "INFO", &format!("chatter {second}"));
+    }
+    data.write("Logs/MyMod.log", &log);
+
+    let shown = |lines| text(&data.run(&["--once", "--lines", lines]).stdout);
+    let two = "\
+10:00:38 [MyMod] chatter 38
+10:00:39 [MyMod] chatter 39
+";
+    assert_eq!(
+        shown("2"),
+        format!(
+            "\
+-- Earlier warnings and errors
+-- 2026-12-14
+10:00:01 [MyMod] ERROR an old error
+    Exception: with its cause
+10:00:02 [MyMod] WARN can't read this save
+    (the same 2 more times)
+-- Latest entries
+{two}"
+        )
+    );
+    let one = shown("1");
+    assert!(one.starts_with("-- Earlier warnings and errors, without the oldest\n"));
+    assert!(one.contains("can't read this save") && !one.contains("an old error"));
+    // Nothing is left to add once the latest entries go back far enough.
+    assert!(!shown("100").contains("-- Earlier"));
 }
 
 #[test]
