@@ -5,6 +5,7 @@
 using Cimworks;
 using Cimworks.Dev;
 using Cimworks.Release;
+using Cimworks.Test;
 
 // cimworks: dev tools for Cities: Skylines II modders.
 var rest = new List<string>();
@@ -49,6 +50,10 @@ switch (command)
             Console.Write(question);
             return Console.ReadLine();
         });
+    case "test":
+        return TestCommand.Run(commandArgs);
+    case TestHost.Command:
+        return TestHost.Run(commandArgs);
     default:
         Console.WriteLine($"""
             cimworks: dev tools for Cities: Skylines II modders
@@ -60,6 +65,8 @@ switch (command)
               cimworks mode store [mod...] move local builds out of Mods into the stash (all if none named)
               cimworks launch [flags]     start the game through Steam
               cimworks logs [mod]         follow a mod's logs and errors while the game runs (more: cimworks logs --help)
+
+            {TestCommand.Help}
 
             {ReleaseCommand.Help}
 

@@ -1,0 +1,12 @@
+<Project>
+	<!--
+		A mod's project can choose the folders it builds to. A build for `cimworks test` stays out of them: all of its files go
+		below ArtifactsPath, as the .NET SDK arranges it for a project that doesn't choose. The command passes this file as
+		CustomBeforeMicrosoftCommonTargets, which is imported after the project and before anything uses these paths.
+	-->
+	<PropertyGroup>
+		<OutputPath>$(ArtifactsPath)\bin\$(ArtifactsProjectName)\$(ArtifactsPivots)\</OutputPath>
+		<OutDir />
+		<IntermediateOutputPath>$(ArtifactsPath)\obj\$(ArtifactsProjectName)\$(ArtifactsPivots)\</IntermediateOutputPath>
+	</PropertyGroup>
+</Project>

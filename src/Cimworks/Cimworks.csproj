@@ -5,6 +5,7 @@
 		<TargetFramework>net8.0</TargetFramework>
 		<Nullable>enable</Nullable>
 		<ImplicitUsings>enable</ImplicitUsings>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 		<RootNamespace>Cimworks</RootNamespace>
 		<AssemblyName>cimworks</AssemblyName>
 		<PackAsTool>true</PackAsTool>
@@ -34,5 +35,10 @@
 		<!-- `cimworks logs` starts this Rust program. Without it, everything else still builds and works. -->
 		<None Include="..\cimworks-logs\target\release\cimworks-logs.exe" Condition="Exists('..\cimworks-logs\target\release\cimworks-logs.exe')"
 			Link="cimworks-logs.exe" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+	</ItemGroup>
+	<ItemGroup>
+		<!-- `cimworks test` runs this DLL inside the game's Mono runtime, and adds the two files to the build of the tests. -->
+		<ProjectReference Include="..\Cimworks.TestRunner\Cimworks.TestRunner.csproj" />
+		<None Include="build\Cimworks.Test.props;build\Cimworks.Test.targets" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
 	</ItemGroup>
 </Project>
