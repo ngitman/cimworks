@@ -2,6 +2,8 @@
 	<PropertyGroup>
 		<OutputType>Library</OutputType>
 		<Case Condition="'$(Case)' == ''">V1</Case>
+		<LibCase>V1</LibCase>
+		<LibCase Condition="'$(Case)' == 'V2' or '$(Case)' == 'CHANGEDLIB'">$(Case)</LibCase>
 		<DefineConstants>$(DefineConstants);$(Case)</DefineConstants>
 		<OutputPath>bin\$(Case)</OutputPath>
 		<IntermediateOutputPath>obj\$(Case)\</IntermediateOutputPath>
@@ -9,5 +11,7 @@
 	<ItemGroup>
 		<Reference Include="Unity.Mathematics"><Private>false</Private></Reference>
 		<Reference Include="Colossal.Mathematics"><Private>false</Private></Reference>
+		<!-- Its other DLL. Most cases use its V1 build, so it is unchanged there. -->
+		<ProjectReference Include="../CaseLib/CaseLib.csproj" AdditionalProperties="Case=$(LibCase)" />
 	</ItemGroup>
 </Project>

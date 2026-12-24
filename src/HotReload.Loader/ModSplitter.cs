@@ -13,34 +13,18 @@ using Colossal.Mono.Cecil.Cil;
 namespace HotReload
 {
     /// <summary>
-    /// Prepares a new build of an ordinary, one-DLL mod for running next to the copy the game loaded at startup.
+    /// Prepares a new build of an ordinary mod for running next to the copy the game loaded at startup: the mod's own DLL,
+    /// together with the other DLLs it brings along that changed.
     /// Some types must stay the ones from startup ("pinned"): component types (entities hold their data by type), the
-    /// settings, and the IMod itself. They are taken out of the new build, and everything in it that used them is
-    /// pointed at the startup copy. The rest of the build is new code. No game state is touched here.
+    /// settings, and the IMod itself. They are taken out of the new build, and everything in it that used them is pointed at
+    /// the startup copy. The rest of the build is new code. No game state is touched here.
+    /// ModSplitter.Pins.cs decides what stays, and ModSplitter.Generated.cs is about code that the mod's author didn't write.
     /// </summary>
-    static class ModSplitter
+    static partial class ModSplitter
     {
         public const string KeepAttribute = "KeepOnReloadAttribute";
         const string kMod = "Game.Modding.IMod";
         const string kSystem = "Unity.Entities.ComponentSystemBase";
-
-        static readonly string[] s_PinnedInterfaces =
-        {
-            "Unity.Entities.IComponentData",
-            "Unity.Entities.IBufferElementData",
-            "Unity.Entities.ISharedComponentData",
-            "Unity.Entities.ICleanupComponentData",
-            "Unity.Entities.ICleanupBufferElementData",
-            "Unity.Entities.ICleanupSharedComponentData",
-            "Unity.Entities.ISystem",
-            kMod,
-        };
-
-        static readonly Dictionary<string, string> s_PinnedBases = new Dictionary<string, string>
-        {
-            { "Game.Settings.Setting", "the game holds your settings object" },
-            { "UnityEngine.Object", "Unity holds objects of it" },
-        };
 
         static readonly string[] s_SaveInterfaces =
         {
@@ -49,192 +33,241 @@ namespace HotReload
             "Colossal.Serialization.Entities.IJobSerializable",
         };
 
+        /// <summary>One DLL of a mod. ModDlls collects them.</summary>
+        public sealed class Dll
+        {
+            /// <summary>The assembly's name, e.g. MyMod.Rules.</summary>
+            public string Name;
+            /// <summary>The new build, or the startup copy if there is no new one.</summary>
+            public byte[] Image;
+            /// <summary>The .pdb that belongs to it, or null.</summary>
+            public byte[] Symbols;
+            /// <summary>What the game loaded at startup; null if the mod had no such DLL then.</summary>
+            public byte[] StartupImage;
+            /// <summary>False if the startup copy goes on running, because nothing changed for it.</summary>
+            public bool IsReplaced;
+        }
+
+        /// <summary>The new code of one DLL, ready to load.</summary>
+        public sealed class HotDll
+        {
+            public string Name;
+            /// <summary>What it is loaded as, e.g. MyMod.Rules.hot3.</summary>
+            public string HotName;
+            /// <summary>Null if the build can't be swapped in.</summary>
+            public byte[] Image;
+            public byte[] Symbols;
+            /// <summary>Reflection name of each of its types that stays the startup copy, with the reason.</summary>
+            public readonly Dictionary<string, string> Pinned = new Dictionary<string, string>();
+        }
+
         /// <summary>One updateSystem.UpdateAt/UpdateBefore/UpdateAfter call in the mod's OnLoad.</summary>
         public sealed class Scheduled
         {
             public string Method;
-            public string System;
-            /// <summary>The second type argument, if any, and its assembly (null: the mod itself).</summary>
-            public string Other;
-            public string OtherAssembly;
+            /// <summary>The system's DLL, without ".dll", and its reflection name.</summary>
+            public (string Dll, string Name) System;
+            /// <summary>The second type argument, if there is one.</summary>
+            public (string Dll, string Name)? Other;
             public int Phase;
         }
 
         public sealed class Result
         {
-            public byte[] Image;
-            public byte[] Symbols;
-            /// <summary>Reflection name of each pinned type, with the reason.</summary>
-            public readonly Dictionary<string, string> Pinned = new Dictionary<string, string>();
+            /// <summary>The DLLs that are replaced, each after the ones it uses.</summary>
+            public readonly List<HotDll> Dlls = new List<HotDll>();
             /// <summary>Why this build can't be swapped in. Empty if it can.</summary>
             public readonly List<string> NeedsRestart = new List<string>();
-            /// <summary>Things that were swapped in fine but that the author should know about.</summary>
+            /// <summary>Things that the author should know about.</summary>
             public readonly List<string> Notes = new List<string>();
             public List<Scheduled> Schedule = new List<Scheduled>();
         }
 
-        /// <param name="searchDirs">Where the game's and the mod's own libraries are, to look up base types.</param>
-        public static Result Split(byte[] image, byte[] symbols, byte[] startupImage, string newName, params string[] searchDirs)
+        /// <param name="dlls">The DLLs of the mod, each after the ones it uses, so the one with the IMod is last.</param>
+        /// <param name="suffix">Tells this build's assemblies from the ones before it, e.g. ".hot3".</param>
+        /// <param name="gameLibraries">The folder with the game's DLLs, to look up base types.</param>
+        public static Result Split(IReadOnlyList<Dll> dlls, string suffix, string gameLibraries)
         {
             var result = new Result();
-            using (var resolver = Resolver(searchDirs))
-            using (AssemblyDefinition startup = Read(startupImage, null, resolver))
-            using (AssemblyDefinition build = Read(image, symbols, resolver))
+            string mod = dlls[dlls.Count - 1].Name;
+            using (var game = new DefaultAssemblyResolver())
+            using (var unchanged = new Side(game))
+            using (var startup = new Side(unchanged))
+            using (var build = new Side(unchanged))
             {
-                ModuleDefinition module = build.MainModule;
-                Dictionary<TypeDefinition, string> pinned = FindPinned(module);
-                foreach (var entry in pinned)
-                    result.Pinned[ReflectionName(entry.Key)] = entry.Value;
-                result.Schedule = ReadSchedule(module);
-                Compare(startup.MainModule, module, pinned, result);
+                game.AddSearchDirectory(gameLibraries);
+                foreach (Dll dll in dlls)
+                {
+                    if (!dll.IsReplaced)
+                    {
+                        unchanged.Read(dll.Name, dll.Image);
+                        continue;
+                    }
+                    if (dll.StartupImage != null)
+                        startup.Read(dll.Name, dll.StartupImage);
+                    build.Read(dll.Name, dll.Image, dll.Symbols, result.Notes);
+                }
+
+                Dictionary<TypeDefinition, MemberUses> uses = build.Types.ToDictionary(t => t, t => UsesOf(t));
+                CheckThatTheyFit(uses, build, dlls);
+                var pins = new Pins(build, uses);
+                result.Schedule = ReadSchedule(build, mod);
+                Compare(startup, build, mod, pins, result);
+                foreach (Dll dll in dlls.Where(d => d.IsReplaced))
+                {
+                    var hot = new HotDll { Name = dll.Name, HotName = dll.Name + suffix };
+                    foreach (var entry in pins.All.Where(p => build.DllOf(p.Key) == dll.Name))
+                        hot.Pinned[ReflectionName(entry.Key)] = entry.Value;
+                    result.Dlls.Add(hot);
+                }
                 if (result.NeedsRestart.Count > 0)
                     return result;
-
-                var startupReference = new AssemblyNameReference(startup.Name.Name, startup.Name.Version) { Culture = startup.Name.Culture };
-                module.AssemblyReferences.Add(startupReference);
-                var redirect = new Redirect(module, startupReference, pinned.Keys);
-                foreach (TypeDefinition type in module.GetTypes().Where(t => !pinned.ContainsKey(t)).ToList())
-                    Walk(type, redirect);
-                Attributes(build.CustomAttributes, redirect);
-                Attributes(module.CustomAttributes, redirect);
-                foreach (TypeDefinition type in pinned.Keys)
-                {
-                    if (type.DeclaringType == null)
-                        module.Types.Remove(type);
-                    else if (!pinned.ContainsKey(type.DeclaringType))
-                        type.DeclaringType.NestedTypes.Remove(type);
-                }
-                SkipAccessChecks(build);
-
-                build.Name.Name = newName;
-                module.Name = newName + ".dll";
-                using (var output = new MemoryStream())
-                using (var symbolOutput = new MemoryStream())
-                {
-                    var writer = new WriterParameters();
-                    if (symbols != null)
-                    {
-                        writer.WriteSymbols = true;
-                        writer.SymbolWriterProvider = new PortablePdbWriterProvider();
-                        writer.SymbolStream = symbolOutput;
-                    }
-                    build.Write(output, writer);
-                    result.Image = output.ToArray();
-                    result.Symbols = symbols != null ? symbolOutput.ToArray() : null;
-                }
+                foreach (HotDll hot in result.Dlls)
+                    PointAtTheRightCopy(build[hot.Name], new Redirect(build[hot.Name].MainModule, startup, build, pins, suffix), pins);
+                // From here on, a name means the startup copy, and only the name with the suffix the new build.
+                build.RenameAll(startup, suffix);
+                foreach (HotDll hot in result.Dlls)
+                    TakeOutPinned(hot, build, pins);
             }
             return result;
         }
 
-        /// <summary>The systems that a build's OnLoad schedules, for starting the startup copy again.</summary>
-        public static List<Scheduled> ScheduleOf(byte[] image)
+        /// <summary>The systems that the startup copy's OnLoad schedules, for starting it again.</summary>
+        public static List<Scheduled> ScheduleOf(string mod, IEnumerable<KeyValuePair<string, byte[]>> startupImages)
         {
-            using (var resolver = Resolver())
-            using (AssemblyDefinition build = Read(image, null, resolver))
-                return ReadSchedule(build.MainModule);
-        }
-
-        static DefaultAssemblyResolver Resolver(params string[] searchDirs)
-        {
-            var resolver = new DefaultAssemblyResolver();
-            foreach (string dir in searchDirs)
-                resolver.AddSearchDirectory(dir);
-            return resolver;
-        }
-
-        static AssemblyDefinition Read(byte[] image, byte[] symbols, IAssemblyResolver resolver)
-        {
-            var parameters = new ReaderParameters(ReadingMode.Deferred) { AssemblyResolver = resolver };
-            if (symbols != null)
+            using (var game = new DefaultAssemblyResolver())
+            using (var startup = new Side(game))
             {
-                parameters.ReadSymbols = true;
-                parameters.SymbolReaderProvider = new PortablePdbReaderProvider();
-                parameters.SymbolStream = new MemoryStream(symbols);
+                foreach (var dll in startupImages)
+                    startup.Read(dll.Key, dll.Value);
+                return ReadSchedule(startup, mod);
             }
-            return AssemblyDefinition.ReadAssembly(new MemoryStream(image), parameters);
+        }
+
+        /// <summary>One copy of the DLLs that belong together, the new build or the startup copy, with their types.</summary>
+        sealed class Side : IAssemblyResolver
+        {
+            IAssemblyResolver m_Others;
+            string m_Suffix = "";
+            readonly Dictionary<string, AssemblyDefinition> m_Dlls = new Dictionary<string, AssemblyDefinition>();
+            readonly Dictionary<ModuleDefinition, string> m_Names = new Dictionary<ModuleDefinition, string>();
+            readonly Dictionary<(string Dll, string Name), TypeDefinition> m_Types = new Dictionary<(string, string), TypeDefinition>();
+
+            /// <param name="others">Finds the DLLs that aren't in here.</param>
+            public Side(IAssemblyResolver others) => m_Others = others;
+
+            public IEnumerable<TypeDefinition> Types => m_Types.Values;
+
+            public AssemblyDefinition this[string dll] => m_Dlls[dll];
+
+            public void Read(string name, byte[] image, byte[] symbols = null, List<string> notes = null)
+            {
+                AssemblyDefinition assembly;
+                try { assembly = Open(image, symbols); }
+                catch (Exception e) when (symbols != null && (e is SymbolsNotMatchingException || e is SymbolsNotFoundException || e is BadImageFormatException))
+                {
+                    // A .pdb left over from another build must not stop a reload.
+                    notes?.Add($"no line numbers for {name}: its .pdb can't be used ({e.Message})");
+                    assembly = Open(image, null);
+                }
+                m_Dlls[name] = assembly;
+                m_Names[assembly.MainModule] = name;
+                bool isGenerated = assembly.MainModule.GetTypeReferences().Any(t => t.FullName.StartsWith(kPatched));
+                foreach (TypeDefinition type in assembly.MainModule.GetTypes())
+                {
+                    m_Types[(name, type.FullName)] = type;
+                    if (isGenerated)
+                        PutGeneratedCodeInPlace(type);
+                }
+            }
+
+            AssemblyDefinition Open(byte[] image, byte[] symbols)
+            {
+                var parameters = new ReaderParameters(ReadingMode.Deferred) { AssemblyResolver = this };
+                if (symbols != null)
+                {
+                    parameters.ReadSymbols = true;
+                    parameters.SymbolReaderProvider = new PortablePdbReaderProvider();
+                    parameters.SymbolStream = new MemoryStream(symbols);
+                }
+                return AssemblyDefinition.ReadAssembly(new MemoryStream(image), parameters);
+            }
+
+            /// <summary>The name the type's DLL was read under, also after it was renamed.</summary>
+            public string DllOf(TypeDefinition type) => m_Names[type.Module];
+
+            public TypeDefinition Find(string dll, string fullName) => m_Types.TryGetValue((dll, fullName), out TypeDefinition type) ? type : null;
+
+            /// <summary>The type that a reference means, or that an array or generic type is made from. Null if it isn't in here.</summary>
+            public TypeDefinition Find(TypeReference type)
+            {
+                type = type?.GetElementType();
+                switch (type)
+                {
+                    case null:
+                    case GenericParameter _:
+                    case TypeSpecification _:
+                        return null;
+                    case TypeDefinition definition:
+                        return m_Names.ContainsKey(definition.Module) ? definition : null;
+                    default: // Unity's build step refers to the types of a DLL itself as if they were elsewhere, in its module
+                        return Find(type.Scope is ModuleDefinition module && m_Names.TryGetValue(module, out string dll) ? dll : type.Scope?.Name, type.FullName);
+                }
+            }
+
+            public IEnumerable<TypeDefinition> Find(IEnumerable<TypeReference> types) => types.Select(Find).Where(t => t != null).Distinct();
+
+            public AssemblyDefinition Resolve(AssemblyNameReference name) =>
+                name.Name.EndsWith(m_Suffix) && m_Dlls.TryGetValue(name.Name.Substring(0, name.Name.Length - m_Suffix.Length), out AssemblyDefinition dll)
+                    ? dll : m_Others.Resolve(name);
+
+            /// <param name="others">Has the DLLs that go by the old names now.</param>
+            public void RenameAll(IAssemblyResolver others, string suffix)
+            {
+                (m_Others, m_Suffix) = (others, suffix);
+                foreach (AssemblyDefinition dll in m_Dlls.Values)
+                    dll.Name.Name += suffix;
+            }
+
+            public AssemblyDefinition Resolve(AssemblyNameReference name, ReaderParameters parameters) => Resolve(name);
+
+            public void Dispose()
+            {
+                foreach (AssemblyDefinition dll in m_Dlls.Values)
+                    dll.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// Refuses DLLs from different builds, where one uses something that the other doesn't have. Without this it would
+        /// only fail later, when that code first runs.
+        /// </summary>
+        static void CheckThatTheyFit(Dictionary<TypeDefinition, MemberUses> uses, Side build, IReadOnlyList<Dll> dlls)
+        {
+            var seen = new HashSet<MemberReference>();
+            foreach (var entry in uses)
+            {
+                foreach (MemberReference used in entry.Value.Members.Concat(entry.Value.Types).Where(seen.Add))
+                {
+                    TypeReference owner = used as TypeReference ?? used.DeclaringType;
+                    if (owner is TypeSpecification && !(owner is GenericInstanceType))
+                        continue; // an array's own methods, for example
+                    owner = owner.GetElementType();
+                    if (owner is TypeDefinition || owner is GenericParameter || !(dlls.FirstOrDefault(d => d.Name == owner.Scope?.Name) is Dll dll))
+                        continue;
+                    bool exists;
+                    try { exists = used is MethodReference method ? method.Resolve() != null : used is FieldReference field ? field.Resolve() != null : owner.Resolve() != null; }
+                    catch (AssemblyResolutionException) { continue; } // inherited from a DLL that isn't here, so there is no telling
+                    if (!exists)
+                        throw new InvalidOperationException($"{build.DllOf(entry.Key)}.dll uses {Name(owner)}{(used is TypeReference ? "" : "." + used.Name)}, "
+                            + $"which the {dll.Name}.dll {(dll.IsReplaced ? "next to it" : "from startup")} doesn't have. Both have to come from the same build");
+                }
+            }
         }
 
         static string ReflectionName(TypeReference type) => type.FullName.Replace('/', '+');
 
-        // --- What has to stay -----------------------------------------------------------------------------------
-
-        static Dictionary<TypeDefinition, string> FindPinned(ModuleDefinition module)
-        {
-            var pinned = new Dictionary<TypeDefinition, string>();
-            void Pin(TypeDefinition type, string why)
-            {
-                if (pinned.ContainsKey(type))
-                    return;
-                pinned.Add(type, why);
-                foreach (TypeDefinition nested in type.NestedTypes)
-                    Pin(nested, $"it is inside {type.Name}");
-            }
-
-            List<TypeDefinition> all = module.GetTypes().ToList();
-            var usesOf = new Dictionary<TypeDefinition, MemberUses>();
-            foreach (TypeDefinition type in all)
-            {
-                Walk(type, usesOf[type] = new MemberUses());
-                string why = WhyPinned(type);
-                if (why != null)
-                    Pin(type, why);
-            }
-
-            // New code that hands a value to a pinned type's member, or gets one from it, has to mean the same type.
-            bool changed = true;
-            while (changed)
-            {
-                changed = false;
-                foreach (TypeDefinition type in all.Where(t => !pinned.ContainsKey(t)).ToList())
-                {
-                    foreach (MemberReference member in usesOf[type].Members)
-                    {
-                        TypeDefinition owner = InModule(member.DeclaringType, module);
-                        if (owner == null || !pinned.ContainsKey(owner))
-                            continue;
-                        foreach (TypeDefinition inSignature in InModule(SignatureTypes(member), module).Where(t => !pinned.ContainsKey(t)).ToList())
-                        {
-                            Pin(inSignature, $"{owner.Name}.{member.Name} uses it");
-                            changed = true;
-                        }
-                    }
-                }
-                foreach (TypeDefinition type in pinned.Keys.ToList())
-                {
-                    IEnumerable<TypeReference> parents = type.Interfaces.Select(i => i.InterfaceType).Concat(new[] { type.BaseType }).SelectMany(Parts);
-                    foreach (TypeDefinition parent in InModule(parents, module).Where(t => !pinned.ContainsKey(t)).ToList())
-                    {
-                        Pin(parent, $"{type.Name} is based on it");
-                        changed = true;
-                    }
-                }
-            }
-            return pinned;
-        }
-
-        static string WhyPinned(TypeDefinition type)
-        {
-            bool isSystem = false;
-            string why = null;
-            foreach (TypeDefinition t in BaseChain(type))
-            {
-                isSystem |= t.FullName == kSystem;
-                if (why == null && t != type && s_PinnedBases.TryGetValue(t.FullName, out string because))
-                    why = because;
-                foreach (InterfaceImplementation implemented in t.Interfaces)
-                {
-                    string name = implemented.InterfaceType.FullName;
-                    if (why == null && s_PinnedInterfaces.Contains(name))
-                        why = name == kMod ? "the game holds it" : $"it implements {implemented.InterfaceType.Name}";
-                }
-            }
-            if (why != null)
-                return why;
-            // On a system the attribute means "carry its data over" (see StateCarrier), not "never reload".
-            if (!isSystem && type.CustomAttributes.Any(a => a.AttributeType.Name == KeepAttribute))
-                return "it is marked [KeepOnReload]";
-            return type.CustomAttributes.Any(a => a.AttributeType.Name == "HarmonyPatch") ? "it is a Harmony patch, applied at startup" : null;
-        }
+        static bool IsSystem(TypeDefinition type) => BaseChain(type).Any(t => t.FullName == kSystem);
 
         static IEnumerable<TypeDefinition> BaseChain(TypeDefinition type)
         {
@@ -248,12 +281,6 @@ namespace HotReload
                 catch (AssemblyResolutionException) { yield break; }
             }
         }
-
-        static TypeDefinition InModule(TypeReference type, ModuleDefinition module) =>
-            type?.GetElementType() is TypeDefinition definition && definition.Module == module ? definition : null;
-
-        static IEnumerable<TypeDefinition> InModule(IEnumerable<TypeReference> types, ModuleDefinition module) =>
-            types.Select(t => InModule(t, module)).Where(t => t != null).Distinct();
 
         static IEnumerable<TypeReference> SignatureTypes(MemberReference member)
         {
@@ -287,19 +314,38 @@ namespace HotReload
                     yield return part;
         }
 
-        // --- What changed in it -----------------------------------------------------------------------------------
+        // --- What changed in the types that stay ------------------------------------------------------------------------
 
-        static void Compare(ModuleDefinition startup, ModuleDefinition build, Dictionary<TypeDefinition, string> pinned, Result result)
+        static void Compare(Side startup, Side build, string mod, Pins pins, Result result)
         {
-            var before = startup.GetTypes().ToDictionary(t => t.FullName);
-            foreach (TypeDefinition type in pinned.Keys)
+            string In(TypeDefinition type) => build.DllOf(type) == mod ? "" : $" in {build.DllOf(type)}.dll";
+            void NeedsRestart(string reason)
+            {
+                if (!result.NeedsRestart.Contains(reason))
+                    result.NeedsRestart.Add(reason);
+            }
+            var inside = new List<TypeDefinition>(); // types with a change only in what was generated for them, as far as is known
+            void Differs(TypeDefinition type, string member, string how)
+            {
+                TypeDefinition author = WrittenBy(type);
+                if ((author != type || IsGenerated(member)) && pins.Contains(author))
+                    inside.Add(author);
+                else
+                    NeedsRestart($"{AsWritten(type, member)} {how}{In(type)}, and {pins.Why(type)}");
+            }
+            var elsewhere = new Dictionary<(string, string), TypeDefinition>(); // generated ones, whose name depends on their place
+            foreach (TypeDefinition type in startup.Types.Where(t => s_Place.IsMatch(t.FullName)))
+                elsewhere[(startup.DllOf(type), s_Place.Replace(type.FullName, ""))] = type;
+
+            foreach (TypeDefinition type in pins.All.Select(p => p.Key))
             {
                 bool onLoadHelper = OnlyServesOnLoad(type);
-                if (!before.TryGetValue(type.FullName, out TypeDefinition old))
+                TypeDefinition old = startup.Find(build.DllOf(type), type.FullName);
+                if (old == null && !elsewhere.TryGetValue((build.DllOf(type), s_Place.Replace(type.FullName, "")), out old))
                 {
-                    // A new lambda in OnLoad gets a new compiler-made class; it is reported with OnLoad itself.
-                    if (!onLoadHelper)
-                        result.NeedsRestart.Add($"{Name(type)} is new, and {pinned[type]}");
+                    // A new lambda in a method gets a new compiler-made class; it is reported with the method itself.
+                    if (!onLoadHelper && !(IsCompilerMade(type) && type.DeclaringType != null))
+                        Differs(type, "", "is new");
                     continue;
                 }
                 var onLoad = new HashSet<string>(old.Methods.Concat(type.Methods).Where(IsOnLoadCode).Select(Key));
@@ -310,33 +356,39 @@ namespace HotReload
                     now.TryGetValue(member, out string b);
                     if (a == b)
                         continue;
-                    string what = $"{Name(type)}{(member.Length > 0 ? "." + member : "")}";
                     if (onLoad.Contains(member) || onLoadHelper)
-                        result.Notes.Add($"{what} changed; the systems it schedules are applied, anything else in it needs a restart");
+                        result.Notes.Add($"{AsWritten(type, member)} changed; the systems it schedules are applied, anything else in it needs a restart");
                     else
-                        result.NeedsRestart.Add($"{what} {(a == null ? "is new" : b == null ? "is gone" : "changed")}, and {pinned[type]}");
+                        Differs(type, member, a == null ? "is new" : b == null ? "is gone" : "changed");
                 }
             }
+            foreach (TypeDefinition type in inside.Where(t => !result.NeedsRestart.Any(r => r.StartsWith(Name(t) + "."))))
+                NeedsRestart($"{Name(type)} changed{In(type)}, and {pins.Why(type)}");
 
-            var saved = new HashSet<string>(startup.GetTypes().Where(IsSavedSystem).Select(t => t.FullName));
-            foreach (TypeDefinition type in build.GetTypes().Where(t => !pinned.ContainsKey(t) && IsSavedSystem(t) && !saved.Contains(t.FullName)))
-                result.NeedsRestart.Add($"{Name(type)} is new in save files");
+            foreach (TypeDefinition type in build.Types.Where(t => !pins.Contains(t) && IsSavedSystem(t)))
+                if (!(startup.Find(build.DllOf(type), type.FullName) is TypeDefinition old && IsSavedSystem(old)))
+                    NeedsRestart($"{Name(type)} is new in save files");
 
             // Pinned code was compiled against the startup copy of everything, so it never sees the new build's classes.
-            foreach (TypeDefinition type in pinned.Keys)
-            {
-                var uses = new MemberUses();
-                Walk(type, uses, method => !IsOnLoadCode(method));
-                foreach (TypeDefinition stale in InModule(uses.Types, build).Where(t => !pinned.ContainsKey(t) && !IsCompilerMade(t) && t.Name != KeepAttribute))
-                    result.Notes.Add($"{Name(type)} keeps using the startup version of {stale.Name}");
-            }
+            bool Changed(TypeDefinition type) => !(startup.Find(build.DllOf(type), type.FullName) is TypeDefinition old)
+                || !Describe(old).OrderBy(m => m.Key).SequenceEqual(Describe(type).OrderBy(m => m.Key));
+            foreach (TypeDefinition type in pins.All.Select(p => p.Key))
+                foreach (TypeDefinition stale in build.Find(UsesOf(type, method => !IsOnLoadCode(method)).Types))
+                    if (!pins.Contains(stale) && !IsCompilerMade(stale) && Changed(stale))
+                        result.Notes.Add($"{Name(type)} keeps using the startup version of {stale.Name}");
+
+            if (result.NeedsRestart.Count > 0 && IsOptimized(startup[mod]) != IsOptimized(build[mod]))
+                result.NeedsRestart.Add($"or it only looks that way, because the game started with a {(IsOptimized(build[mod]) ? "Debug" : "Release")} build of the mod and this isn't one");
         }
+
+        static bool IsOptimized(AssemblyDefinition dll) =>
+            !dll.CustomAttributes.Any(a => a.AttributeType.Name == "DebuggableAttribute" && a.GetBlob().Skip(2).Take(4).ToArray() is byte[] modes && modes.Length == 4
+                && (BitConverter.ToInt32(modes, 0) & (int)System.Diagnostics.DebuggableAttribute.DebuggingModes.DisableOptimizations) != 0);
 
         static bool IsMod(TypeDefinition type) => type.Interfaces.Any(i => i.InterfaceType.FullName == kMod);
 
         static bool IsSavedSystem(TypeDefinition type) =>
-            BaseChain(type).Any(t => t.FullName == kSystem)
-            && BaseChain(type).SelectMany(t => t.Interfaces).Any(i => s_SaveInterfaces.Contains(i.InterfaceType.FullName));
+            IsSystem(type) && BaseChain(type).SelectMany(t => t.Interfaces).Any(i => s_SaveInterfaces.Contains(i.InterfaceType.FullName));
 
         static string Name(TypeReference type) =>
             type.FullName.Substring(string.IsNullOrEmpty(type.Namespace) ? 0 : type.Namespace.Length + 1).Replace('/', '.');
@@ -349,7 +401,7 @@ namespace HotReload
             OnlyServesOnLoad(method.DeclaringType)
             || IsMod(method.DeclaringType) && (method.Name == "OnLoad" || method.Name == "OnDispose" || TakesUpdateSystem(method));
 
-        static bool TakesUpdateSystem(MethodDefinition method) => method.Parameters.Any(p => p.ParameterType.FullName == "Game.UpdateSystem");
+        static bool TakesUpdateSystem(MethodReference method) => method.Parameters.Any(p => p.ParameterType.FullName == "Game.UpdateSystem");
 
         static string Key(MethodDefinition method)
         {
@@ -357,35 +409,61 @@ namespace HotReload
             return $"{method.Name}({string.Join(", ", method.Parameters.Select(p => p.ParameterType.Name))}){generic}";
         }
 
+        /// <summary>
+        /// A member by the name its author knows: a property for its accessors and its hidden field, and the method around a
+        /// lambda, iterator or async method for what the compiler made of it. The member is one of Describe's keys.
+        /// </summary>
+        static string AsWritten(TypeDefinition type, string member)
+        {
+            string Inside(string name) => name.StartsWith("<") && name.IndexOf('>') > 1 ? name.Substring(1, name.IndexOf('>') - 1) : null;
+
+            for (; IsCompilerMade(type) && type.DeclaringType != null; type = type.DeclaringType)
+                member = Inside(type.Name) ?? Inside(member) ?? "";
+            member = Inside(member) ?? member;
+            if (member.Length == 0)
+                return Name(type);
+            if (member.StartsWith(".ctor("))
+                return $"{Name(type)}'s constructor";
+            if (member.StartsWith(".cctor("))
+                return $"{Name(type)}'s static data";
+            foreach (string accessor in new[] { "get_", "set_", "add_", "remove_" })
+                if (member.StartsWith(accessor) && member.IndexOf('(') > 0)
+                    member = member.Substring(accessor.Length, member.IndexOf('(') - accessor.Length);
+            return $"{Name(type)}.{member}";
+        }
+
         /// <summary>A text per member, equal for two builds when the member is. "" is the type itself.</summary>
         static Dictionary<string, string> Describe(TypeDefinition type)
         {
-            var members = new Dictionary<string, string>
-            {
-                [""] = $"{type.Attributes & ~TypeAttributes.BeforeFieldInit} : {type.BaseType?.FullName} "
-                    + string.Join(",", type.Interfaces.Select(i => i.InterfaceType.FullName).OrderBy(n => n)),
-            };
+            var members = new Dictionary<string, string>();
+            void Add(string member, string text) => members[s_Place.Replace(member, "")] = s_Place.Replace(text, "");
+            Add("", $"{type.Attributes & ~TypeAttributes.BeforeFieldInit} : {type.BaseType?.FullName} "
+                + string.Join(",", type.Interfaces.Select(i => i.InterfaceType.FullName).OrderBy(n => n)));
             foreach (FieldDefinition field in type.Fields)
-                members[field.Name] = $"{field.Attributes} {field.FieldType.FullName} {(field.HasConstant ? field.Constant : null)}";
-            foreach (MethodDefinition method in type.Methods)
-            {
-                var text = new StringBuilder().Append(method.Attributes).Append(' ').Append(method.ReturnType.FullName);
-                if (method.HasBody)
-                {
-                    foreach (VariableDefinition variable in method.Body.Variables)
-                        text.Append('|').Append(variable.VariableType.FullName);
-                    var index = new Dictionary<Instruction, int>();
-                    foreach (Instruction instruction in method.Body.Instructions)
-                        index[instruction] = index.Count;
-                    foreach (Instruction instruction in method.Body.Instructions)
-                        text.Append('\n').Append(instruction.OpCode.Code).Append(' ').Append(Operand(instruction.Operand, index));
-                    foreach (ExceptionHandler handler in method.Body.ExceptionHandlers)
-                        text.Append('\n').Append(handler.HandlerType).Append(handler.CatchType?.FullName)
-                            .Append(index[handler.TryStart]).Append('-').Append(index[handler.HandlerStart]);
-                }
-                members[Key(method)] = text.ToString();
-            }
+                Add(field.Name, $"{field.Attributes} {field.FieldType.FullName} {(field.HasConstant ? field.Constant : null)}");
+            foreach (MethodDefinition method in type.Methods.Where(m => !IsForBurst(m)))
+                Add(Key(method), Describe(method));
             return members;
+        }
+
+        static string Describe(MethodDefinition method)
+        {
+            var text = new StringBuilder().Append(method.Attributes).Append(' ').Append(method.ReturnType.FullName);
+            if (method.HasBody)
+            {
+                MethodBody body = CompiledBody(method);
+                foreach (VariableDefinition variable in body.Variables)
+                    text.Append('|').Append(variable.VariableType.FullName);
+                var index = new Dictionary<Instruction, int>();
+                foreach (Instruction instruction in body.Instructions)
+                    index[instruction] = index.Count;
+                foreach (Instruction instruction in body.Instructions)
+                    text.Append('\n').Append(instruction.OpCode.Code).Append(' ').Append(Operand(instruction.Operand, index));
+                foreach (ExceptionHandler handler in body.ExceptionHandlers)
+                    text.Append('\n').Append(handler.HandlerType).Append(handler.CatchType?.FullName)
+                        .Append(index[handler.TryStart]).Append('-').Append(index[handler.HandlerStart]);
+            }
+            return text.ToString();
         }
 
         static string Operand(object operand, Dictionary<Instruction, int> index)
@@ -403,10 +481,12 @@ namespace HotReload
 
         // --- What it schedules --------------------------------------------------------------------------------------
 
-        static List<Scheduled> ReadSchedule(ModuleDefinition module)
+        static List<Scheduled> ReadSchedule(Side side, string mod)
         {
             var schedule = new List<Scheduled>();
             var seen = new HashSet<MethodDefinition>();
+            (string, string) Id(TypeReference type) =>
+                (side.Find(type) is TypeDefinition own ? side.DllOf(own) : type.GetElementType().Scope.Name, ReflectionName(type));
             void ReadMethod(MethodDefinition method)
             {
                 if (method == null || !method.HasBody || !seen.Add(method))
@@ -419,21 +499,19 @@ namespace HotReload
                         int? phase = hasPhase ? Constant(instruction.Previous) : -1;
                         if (phase == null)
                             throw new NotSupportedException($"{method.Name} calls {call.Name}<{call.GenericArguments[0].Name}> with a phase that isn't a constant");
-                        TypeReference other = call.GenericArguments.Count > 1 ? call.GenericArguments[1] : null;
                         schedule.Add(new Scheduled
                         {
                             Method = call.Name,
-                            System = ReflectionName(call.GenericArguments[0]),
-                            Other = other == null ? null : ReflectionName(other),
-                            OtherAssembly = other == null || InModule(other, module) != null ? null : other.Scope.Name,
+                            System = Id(call.GenericArguments[0]),
+                            Other = call.GenericArguments.Count > 1 ? Id(call.GenericArguments[1]) : ((string, string)?)null,
                             Phase = phase.Value,
                         });
                     }
-                    else if (instruction.Operand is MethodDefinition inner && TakesUpdateSystem(inner))
-                        ReadMethod(inner);
+                    else if (instruction.Operand is MethodReference inner && TakesUpdateSystem(inner) && side.Find(inner.DeclaringType) != null)
+                        ReadMethod(inner.Resolve());
                 }
             }
-            foreach (TypeDefinition type in module.GetTypes().Where(IsMod))
+            foreach (TypeDefinition type in side.Types.Where(t => side.DllOf(t) == mod && IsMod(t)))
                 ReadMethod(type.Methods.FirstOrDefault(m => m.Name == "OnLoad"));
             return schedule;
         }
@@ -452,7 +530,45 @@ namespace HotReload
             }
         }
 
-        // --- Visiting every reference in a type -----------------------------------------------------------------------
+        // --- Taking out what stays --------------------------------------------------------------------------------------
+
+        static void PointAtTheRightCopy(AssemblyDefinition assembly, Redirect redirect, Pins pins)
+        {
+            foreach (TypeDefinition type in assembly.MainModule.GetTypes().Where(t => !pins.Contains(t)).ToList())
+                Walk(type, redirect);
+            Attributes(assembly.CustomAttributes, redirect);
+            Attributes(assembly.MainModule.CustomAttributes, redirect);
+        }
+
+        static void TakeOutPinned(HotDll hot, Side build, Pins pins)
+        {
+            AssemblyDefinition assembly = build[hot.Name];
+            ModuleDefinition module = assembly.MainModule;
+            foreach (TypeDefinition type in module.GetTypes().Where(pins.Contains).ToList())
+            {
+                if (type.DeclaringType == null)
+                    module.Types.Remove(type);
+                else if (!pins.Contains(type.DeclaringType))
+                    type.DeclaringType.NestedTypes.Remove(type);
+            }
+            SkipAccessChecks(assembly);
+
+            module.Name = hot.HotName + ".dll";
+            using (var output = new MemoryStream())
+            using (var symbolOutput = new MemoryStream())
+            {
+                var writer = new WriterParameters();
+                if (module.HasSymbols)
+                {
+                    writer.WriteSymbols = true;
+                    writer.SymbolWriterProvider = new PortablePdbWriterProvider();
+                    writer.SymbolStream = symbolOutput;
+                }
+                assembly.Write(output, writer);
+                hot.Image = output.ToArray();
+                hot.Symbols = writer.WriteSymbols ? symbolOutput.ToArray() : null;
+            }
+        }
 
         abstract class Visitor
         {
@@ -492,35 +608,65 @@ namespace HotReload
             }
         }
 
-        /// <summary>Points references to pinned types at the startup assembly.</summary>
+        static MemberUses UsesOf(TypeDefinition type, Func<MethodDefinition, bool> wanted = null)
+        {
+            var uses = new MemberUses();
+            Walk(type, uses, wanted);
+            return uses;
+        }
+
+        /// <summary>
+        /// Points one DLL's references at the right copy of every type: at the startup copy for pinned ones, and at the new
+        /// build for the others, also where they are in another DLL.
+        /// </summary>
         sealed class Redirect : Visitor
         {
             readonly ModuleDefinition m_Module;
-            readonly AssemblyNameReference m_Startup;
-            readonly HashSet<TypeDefinition> m_Pinned;
-            readonly string[] m_PinnedNames;
-            readonly Dictionary<TypeDefinition, TypeReference> m_Outside = new Dictionary<TypeDefinition, TypeReference>();
+            readonly Side m_Startup;
+            readonly Side m_Build;
+            readonly Pins m_Pins;
+            readonly string m_Suffix;
+            readonly string[] m_NamesInText;
+            readonly Dictionary<(TypeDefinition, bool), TypeReference> m_Outside = new Dictionary<(TypeDefinition, bool), TypeReference>();
             readonly Dictionary<MemberReference, MemberReference> m_Members = new Dictionary<MemberReference, MemberReference>();
 
-            public Redirect(ModuleDefinition module, AssemblyNameReference startup, IEnumerable<TypeDefinition> pinned)
+            public Redirect(ModuleDefinition module, Side startup, Side build, Pins pins, string suffix)
             {
                 m_Module = module;
                 m_Startup = startup;
-                m_Pinned = new HashSet<TypeDefinition>(pinned);
-                m_PinnedNames = m_Pinned.Select(ReflectionName).ToArray();
+                m_Build = build;
+                m_Pins = pins;
+                m_Suffix = suffix;
+                // How the text in an attribute names a type that moves: one of this DLL by its name, others with their DLL.
+                m_NamesInText = pins.All.Select(p => p.Key).Where(t => t.Module == module).Select(ReflectionName)
+                    .Concat(build.Types.Where(t => t.Module != module).Select(t => ", " + build.DllOf(t)).Distinct()).ToArray();
             }
 
-            TypeReference Outside(TypeDefinition type)
+            TypeReference Place(TypeDefinition type) =>
+                m_Pins.Contains(type) ? Outside(type, true) : type.Module == m_Module ? type : Outside(type, false);
+
+            /// <summary>The type as code in another assembly names it: in the startup copy of its DLL, or in the new build.</summary>
+            TypeReference Outside(TypeDefinition type, bool startup)
             {
-                if (m_Outside.TryGetValue(type, out TypeReference outside))
+                if (m_Outside.TryGetValue((type, startup), out TypeReference outside))
                     return outside;
-                outside = new TypeReference(type.Namespace, type.Name, m_Module, m_Startup, type.IsValueType);
-                m_Outside[type] = outside;
+                outside = new TypeReference(type.Namespace, type.Name, m_Module, Assembly(m_Build.DllOf(type), startup), type.IsValueType);
+                m_Outside[(type, startup)] = outside;
                 if (type.DeclaringType != null)
-                    outside.DeclaringType = Outside(type.DeclaringType);
+                    outside.DeclaringType = Outside(type.DeclaringType, startup);
                 foreach (GenericParameter parameter in type.GenericParameters)
                     outside.GenericParameters.Add(new GenericParameter(parameter.Name, outside));
                 return outside;
+            }
+
+            AssemblyNameReference Assembly(string dll, bool startup)
+            {
+                string name = startup ? dll : dll + m_Suffix;
+                Version version = (startup ? m_Startup : m_Build)[dll].Name.Version;
+                AssemblyNameReference reference = m_Module.AssemblyReferences.FirstOrDefault(r => r.Name == name && r.Version == version);
+                if (reference == null)
+                    m_Module.AssemblyReferences.Add(reference = new AssemblyNameReference(name, version));
+                return reference;
             }
 
             public override TypeReference Type(TypeReference type)
@@ -530,8 +676,6 @@ namespace HotReload
                     case null:
                     case GenericParameter _:
                         return type;
-                    case TypeDefinition definition:
-                        return m_Pinned.Contains(definition) ? Outside(definition) : type;
                     case GenericInstanceType generic:
                         var instance = new GenericInstanceType(Type(generic.ElementType));
                         foreach (TypeReference argument in generic.GenericArguments)
@@ -561,7 +705,7 @@ namespace HotReload
                             parameter.ParameterType = Type(parameter.ParameterType);
                         return function;
                     default:
-                        return type; // already in another assembly
+                        return m_Build.Find(type) is TypeDefinition own ? Place(own) : type;
                 }
             }
 
@@ -579,9 +723,9 @@ namespace HotReload
                 MethodReference result = method;
                 if (method is MethodDefinition definition)
                 {
-                    if (m_Pinned.Contains(definition.DeclaringType))
+                    if (m_Pins.Contains(definition.DeclaringType))
                     {
-                        result = new MethodReference(method.Name, Type(method.ReturnType), Outside(definition.DeclaringType))
+                        result = new MethodReference(method.Name, Type(method.ReturnType), Outside(definition.DeclaringType, true))
                         {
                             HasThis = method.HasThis,
                             ExplicitThis = method.ExplicitThis,
@@ -611,8 +755,8 @@ namespace HotReload
                 FieldReference result = field;
                 if (field is FieldDefinition definition)
                 {
-                    if (m_Pinned.Contains(definition.DeclaringType))
-                        result = new FieldReference(field.Name, Type(field.FieldType), Outside(definition.DeclaringType));
+                    if (m_Pins.Contains(definition.DeclaringType))
+                        result = new FieldReference(field.Name, Type(field.FieldType), Outside(definition.DeclaringType, true));
                 }
                 else
                 {
@@ -626,10 +770,10 @@ namespace HotReload
             public override void Attribute(CustomAttribute attribute)
             {
                 base.Attribute(attribute);
-                // Attributes store typeof(X) as text. Reading one needs its enum types resolved, so only do it when a
-                // pinned type's name is in there; otherwise the attribute is written back as it was.
+                // Attributes store typeof(X) as text. Reading one needs its enum types resolved, so only do it when the name
+                // of a type that moves is in there; otherwise the attribute is written back as it was.
                 string blob = Encoding.UTF8.GetString(attribute.GetBlob());
-                if (!m_PinnedNames.Any(blob.Contains))
+                if (!m_NamesInText.Any(blob.Contains))
                     return;
                 for (int i = 0; i < attribute.ConstructorArguments.Count; i++)
                     attribute.ConstructorArguments[i] = Argument(attribute.ConstructorArguments[i]);
@@ -651,6 +795,8 @@ namespace HotReload
                 return new CustomAttributeArgument(Type(argument.Type), value);
             }
         }
+
+        // --- Visiting every reference in a type -----------------------------------------------------------------------
 
         static void Attributes(IEnumerable<CustomAttribute> attributes, Visitor visitor)
         {

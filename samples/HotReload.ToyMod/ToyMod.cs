@@ -9,17 +9,12 @@ using Colossal.UI.Binding;
 using Game;
 using Game.Modding;
 using Game.UI;
-using Unity.Burst.Intrinsics;
 using Unity.Collections;
 using Unity.Entities;
 using Unity.Jobs;
 
 namespace HotReload.ToyMod
 {
-    /// <summary>The only thing a mod adds for hot reload, and it is optional. The loader knows it by its name.</summary>
-    [AttributeUsage(AttributeTargets.Class | AttributeTargets.Field | AttributeTargets.Property)]
-    internal sealed class KeepOnReloadAttribute : Attribute { }
-
     public sealed class Mod : IMod
     {
         internal static readonly ILog Log = LogManager.GetLogger("HotReload").SetShowsErrorsInUI(false);
@@ -47,9 +42,8 @@ namespace HotReload.ToyMod
 #endif
     }
 
-    /// <summary>Holds the mod's data. The marker carries it into a new build; the code is replaced all the same.</summary>
-    [KeepOnReload]
-    public sealed class ToyDataSystem : GameSystemBase
+    /// <summary>Holds the mod's data. A reload keeps it and replaces the code, without the mod saying so.</summary>
+    public sealed partial class ToyDataSystem : GameSystemBase
     {
         internal int Clicks;
         internal readonly List<string> History = new List<string>();
@@ -77,7 +71,7 @@ namespace HotReload.ToyMod
         {
             // A job over a component that stayed behind in the startup DLL, scheduled by code from the reloaded one.
             var sum = new NativeArray<int>(1, Allocator.TempJob);
-            new SumJob { Markers = GetComponentTypeHandle<ToyMarker>(true), Sum = sum }.Schedule(m_Markers, Dependency).Complete();
+            new SumJob { Sum = sum }.Schedule(Dependency).Complete();
             Sum = sum[0];
             sum.Dispose();
         }
@@ -88,22 +82,16 @@ namespace HotReload.ToyMod
             base.OnDestroy();
         }
 
-        struct SumJob : IJobChunk
+        partial struct SumJob : IJobEntity
         {
-            [ReadOnly] public ComponentTypeHandle<ToyMarker> Markers;
             public NativeArray<int> Sum;
 
-            public void Execute(in ArchetypeChunk chunk, int unfilteredChunkIndex, bool useEnabledMask, in v128 chunkEnabledMask)
-            {
-                NativeArray<ToyMarker> markers = chunk.GetNativeArray(ref Markers);
-                for (int i = 0; i < markers.Length; i++)
-                    Sum[0] += markers[i].Value;
-            }
+            void Execute(in ToyMarker marker) => Sum[0] += marker.Value;
         }
     }
 
     /// <summary>Saves the clicks with the city, so a save made after a reload can be checked without the loader.</summary>
-    public sealed class ToyStoreSystem : GameSystemBase, IDefaultSerializable, ISerializable
+    public sealed partial class ToyStoreSystem : GameSystemBase, IDefaultSerializable, ISerializable
     {
         ToyDataSystem m_Data;
 
@@ -137,7 +125,7 @@ namespace HotReload.ToyMod
     }
 
     /// <summary>What the UI sample shows.</summary>
-    public sealed class ToyPanelSystem : UISystemBase
+    public sealed partial class ToyPanelSystem : UISystemBase
     {
         const string kGroup = "hotReloadToyMod";
         ToyDataSystem m_Data;
@@ -158,7 +146,7 @@ namespace HotReload.ToyMod
     }
 
 #if V2
-    public sealed class ToyExtraSystem : GameSystemBase
+    public sealed partial class ToyExtraSystem : GameSystemBase
     {
         protected override void OnCreate()
         {

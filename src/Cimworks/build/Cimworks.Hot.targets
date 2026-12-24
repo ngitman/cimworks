@@ -1,8 +1,9 @@
 <Project>
 	<!--
-		Builds a mod for a hot reload: the official toolchain's compile, without its Burst step and without deploying to the
-		Mods folder (which the running game holds open), and a copy to the loader's hot folder. Nothing in the mod's project
-		has to change; pass this file on the command line:
+		Builds a mod for a hot reload: the official toolchain's compile, without its post processor (the loader does the part
+		that the code needs, see ModSplitter.Generated.cs) and without deploying to the Mods folder, and a copy to the folder
+		that the loader takes builds from. `cimworks dev` passes this file and the folder on the command line, so nothing in
+		the mod's project has to change. By hand:
 		  dotnet build MyMod.csproj -p:CustomAfterMicrosoftCommonTargets=<this file> [-p:HotDir=<folder>]
 	-->
 	<PropertyGroup>
@@ -17,10 +18,18 @@
 		</PropertyGroup>
 	</Target>
 
-	<!-- Only the mod itself, not the projects it references. The .pdb goes first: the loader reacts to the .dll. -->
+	<!--
+		The mod's own DLL, and those of the projects it references. Not DLLs from packages: they don't change while you work,
+		and two mods can bring different versions. Runs for the mod's project only.
+	-->
 	<Target Name="CimworksCopyToHotDir" AfterTargets="Build" Condition="'$(ModTargetsFile)' != ''">
-		<Copy SourceFiles="$(TargetDir)$(TargetName).pdb" DestinationFolder="$(HotDir)" Condition="Exists('$(TargetDir)$(TargetName).pdb')" />
-		<Copy SourceFiles="$(TargetPath)" DestinationFolder="$(HotDir)" />
-		<Message Importance="high" Text="$(TargetFileName) -> $(HotDir)" />
+		<ItemGroup>
+			<_CimworksDll Include="@(ReferenceCopyLocalPaths)" Condition="'%(ReferenceCopyLocalPaths.ReferenceSourceTarget)' == 'ProjectReference' and '%(Extension)' == '.dll'" />
+			<_CimworksDll Include="$(TargetPath)" />
+			<_CimworksPdb Include="@(_CimworksDll->'%(RootDir)%(Directory)%(Filename).pdb')" />
+			<_CimworksPdb Remove="@(_CimworksPdb)" Condition="!Exists('%(FullPath)')" />
+		</ItemGroup>
+		<Copy SourceFiles="@(_CimworksPdb);@(_CimworksDll)" DestinationFolder="$(HotDir)" />
+		<Message Importance="high" Text="@(_CimworksDll->'%(Filename)%(Extension)', ', ') -> $(HotDir)" />
 	</Target>
 </Project>

@@ -1,0 +1,6 @@
+<Project>
+	<!--
+		Stops MSBuild from importing the repo root's Directory.Build.props. This sample is built like any other mod, with the
+		game's modding toolchain.
+	-->
+</Project>

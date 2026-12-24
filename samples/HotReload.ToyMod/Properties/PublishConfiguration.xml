@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Every mod made with the toolchain has this file. The sample isn't meant to be published. -->
+<Publish>
+	<ModId Value="" />
+	<DisplayName Value="Hot reload toy mod" />
+	<ShortDescription Value="A sample to try hot reload with. Not for players." />
+	<ModVersion Value="1.0.0" />
+	<GameVersion Value="1.7.*" />
+</Publish>

@@ -3,47 +3,52 @@
 // With the additional permission in LICENSE-EXCEPTION.md (combining with Cities: Skylines II and its libraries).
 
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using Colossal.IO.AssetDatabase;
 using Colossal.Serialization.Entities;
 using Colossal.UI.Binding;
 using Game;
 using Game.SceneFlow;
-using Game.UI.InGame;
 using Unity.Entities;
 
 namespace HotReload
 {
     /// <summary>
-    /// Reloading an ordinary mod: one project, one DLL, loaded by the game from its Mods folder. A newer build of the
-    /// same DLL in the hot folder replaces its systems; ModSplitter keeps the types that can't change where they are.
-    /// The mod's IMod isn't run again. The systems that OnLoad schedules are read from its code.
+    /// Reloading an ordinary mod, which the game loaded from its Mods folder: its own DLL and the other DLLs it brings along.
+    /// A newer build replaces its systems and everything they use; ModSplitter keeps the types that can't change where they
+    /// are, and StateCarrier the data. The mod's IMod isn't run again. The systems that OnLoad schedules are read from its code.
     /// </summary>
     sealed partial class Reloader
     {
-        /// <summary>One running version of a mod's systems.</summary>
+        /// <summary>One version of a mod's code.</summary>
         sealed class Build
         {
-            public Assembly Assembly;
-            /// <summary>The DLL as built; null for the startup copy.</summary>
-            public byte[] Image;
-            public byte[] Symbols;
+            public string Name;
+            public BuildTypes Types;
             public List<ModSplitter.Scheduled> Schedule;
+            /// <summary>Every DLL of the mod as it was built, by name.</summary>
+            public Dictionary<string, byte[]> Images;
+            /// <summary>The files it came from; none for the version from startup.</summary>
+            public List<string> Files = new List<string>();
         }
 
         sealed class WholeMod
         {
             public string Name;
-            public string Folder;
-            public Assembly Startup;
-            public byte[] StartupImage;
-            public Build StartupBuild;
+            public Dictionary<string, Assembly> Startup;
+            public Dictionary<string, DllFile> StartupFiles;
+            /// <summary>Every assembly of the mod so far, from any build.</summary>
+            public readonly ConcurrentDictionary<Assembly, string> Assemblies = new ConcurrentDictionary<Assembly, string>();
+            public Build First;
+            /// <summary>What runs now. Null if nothing could be started.</summary>
             public Build Current;
-            /// <summary>Reflection names of the types that stay at the startup copy.</summary>
-            public HashSet<string> Pinned = new HashSet<string>();
+            /// <summary>What was said about the last build, to say only what is new.</summary>
+            public List<string> Notes = new List<string>();
         }
 
         static readonly MethodInfo[] s_Scheduling = typeof(UpdateSystem).GetMethods(BindingFlags.Instance | BindingFlags.Public)
@@ -53,243 +58,303 @@ namespace HotReload
         SavedSystems m_SavedSystems;
 
         /// <summary>Call every frame.</summary>
-        public void Tick() => m_SavedSystems?.Refresh(false);
-
-        void ReloadWholeMod(string path, byte[] image, byte[] symbols, string name, string loadedFrom, Stopwatch timer)
+        public void Tick()
         {
-            string file = Path.GetFileName(path);
-            if (!m_WholeMods.TryGetValue(path, out WholeMod mod))
+            m_SavedSystems?.Refresh(false);
+            if (!(m_Ended.ClearNext(DateTime.UtcNow, out int cleared, out List<Exception> problems) is string build))
+                return;
+            Mod.Log.InfoFormat("Cleared the static data of {0}: {1} field(s)", build, cleared);
+            Report(problems, "Clearing the static data of {0} threw", build);
+        }
+
+        /// <returns>The names of the mod's DLLs, whether or not they were reloaded.</returns>
+        IEnumerable<string> ReloadWholeMod(DllFile file, IReadOnlyDictionary<string, DllFile> builds, ICollection<string> changed, bool fresh)
+        {
+            var timer = Stopwatch.StartNew();
+            if (!m_WholeMods.TryGetValue(file.Name, out WholeMod mod))
             {
-                mod = FindStartupCopy(name, loadedFrom, out string problem);
+                string problem;
+                try { mod = FindStartupCopy(file.Name, out problem); }
+                catch (Exception e) when (e is NotSupportedException || e is IOException) { (mod, problem) = (null, e.Message); }
                 if (mod == null)
                 {
-                    Mod.Loud.ErrorFormat("Not reloading {0}: {1}. The running version is unchanged.", file, problem);
-                    return;
+                    if (changed.Contains(file.FileName))
+                        Problem(null, $"Not reloading {file.FileName}: {problem}. The running version is unchanged.");
+                    return file.Uses;
                 }
+                m_WholeMods[file.Name] = mod;
             }
+            List<ModSplitter.Dll> dlls = ModDlls.Choose(mod.Name, builds, mod.StartupFiles, fresh);
+            List<string> names = dlls.Select(d => d.Name).ToList();
+            List<string> files = names.Where(builds.ContainsKey).Select(n => builds[n].FileName).ToList();
+            if (!files.Concat(mod.Current?.Files ?? new List<string>()).Any(changed.Contains))
+                return names;
 
             // Everything that can be checked is checked before the running version is touched.
-            string newName = NextName(path);
+            string suffix = $".hot{++m_Generation}";
             ModSplitter.Result split;
-            try { split = Split(mod, image, symbols, newName); }
+            try { split = ModSplitter.Split(dlls, suffix, Path.GetDirectoryName(typeof(UpdateSystem).Assembly.Location)); }
             catch (Exception e)
             {
-                Mod.Loud.ErrorFormat(e, "Not reloading {0}: {1}. The running version is unchanged.", file, e.Message);
-                return;
+                Problem(e, $"Not reloading {mod.Name}: {e.Message}. The running version is unchanged.");
+                return names;
             }
             if (split.NeedsRestart.Count > 0)
             {
-                Mod.Loud.ErrorFormat("{0} needs a game restart: {1}. The running version is unchanged.", file, string.Join("; ", split.NeedsRestart));
-                return;
+                const int kShown = 4;
+                string rest = split.NeedsRestart.Count > kShown ? $"; and {split.NeedsRestart.Count - kShown} more (see HotReload.log)" : "";
+                Mod.Log.WarnFormat("{0} needs a game restart:\n  {1}", mod.Name, string.Join("\n  ", split.NeedsRestart));
+                Problem(null, $"{mod.Name} needs a game restart: {string.Join("; ", split.NeedsRestart.Take(kShown))}{rest}. The running version is unchanged.");
+                return names;
             }
-            foreach (string note in split.Notes)
-                Mod.Log.WarnFormat("{0}: {1}", file, note);
 
-            World.EntityManager.CompleteAllTrackedJobs();
-            m_WholeMods[path] = mod;
+            Build next = Load(mod, dlls, split, suffix, files);
             Build old = mod.Current;
-            mod.Pinned = new HashSet<string>(split.Pinned.Keys);
-            List<ComponentSystemBase> oldSystems = RunningSystems(mod);
-            var oldNames = new HashSet<string>(oldSystems.Select(s => s.GetType().FullName));
-            int bindingsBefore = CountBindings();
-            StateCarrier state = StateCarrier.Capture(oldSystems);
-            UiHandover ui = UiHandover.Capture(SnapshotBindings());
-            Stop(mod);
-            ui?.OldBuildRemoved(SnapshotBindings());
-            int bindingsAfterStop = CountBindings();
+            var changedInCode = new HashSet<(string, string)>();
+            foreach (var dll in next.Images)
+                if (old != null && old.Images.TryGetValue(dll.Key, out byte[] before) && !before.SequenceEqual(dll.Value))
+                    changedInCode.UnionWith(FieldInitializers.Changed(before, dll.Value));
 
-            var build = new Build { Image = image, Symbols = symbols, Schedule = split.Schedule };
-            if (!TryStart(mod, build, split.Image, split.Symbols, old, oldNames, state, out Exception failure))
+            Swap(mod, next, fresh, changedInCode, out Swapped swapped, out Exception failure);
+            foreach (string note in split.Notes.Except(mod.Notes).Concat(swapped.Notes))
             {
-                string outcome = old != null && TryGoBack(path, mod, old, oldNames, state)
-                    ? "Went back to the previous version." : "The previous version failed to start again too; restart the game.";
-                RefreshUi(mod.Current != null ? ui : null);
-                Exception cause = Unwrap(failure);
-                Mod.Log.ErrorFormat(cause, "Hot reload of {0} as {1} failed; bindings {2}", file, newName,
-                    $"{bindingsBefore} -> {bindingsAfterStop} -> {CountBindings()}");
-                Mod.Loud.ErrorFormat("Hot reload of {0} failed: {1}: {2}{3} {4}", file, cause.GetType().Name, cause.Message, SourceOf(cause), outcome);
-                return;
+                Mod.Log.WarnFormat("{0}: {1}", mod.Name, note);
+                m_Outcome.Lines.Add(note);
             }
-            string page = RefreshUi(ui);
-            Mod.Log.InfoFormat("Reloaded {0} as {1} in {2} ms: destroyed {3} system(s), created {4}; bindings {5}; {6}; kept from startup: {7}",
-                file, newName, timer.ElapsedMilliseconds, oldSystems.Count, RunningSystems(mod).Count,
-                $"{bindingsBefore} -> {bindingsAfterStop} -> {CountBindings()}", page,
-                string.Join(", ", split.Pinned.Keys.Where(k => !k.Contains("<"))));
-            m_Notify($"Reloaded {name} ({timer.ElapsedMilliseconds} ms)");
+            mod.Notes = split.Notes;
+            if (failure != null)
+            {
+                Exception cause = Unwrap(failure);
+                Mod.Log.ErrorFormat(cause, "Hot reload of {0} as {1} failed; {2}", mod.Name, next.Name, swapped.Summary);
+                Problem(null, $"Hot reload of {mod.Name} failed: {cause.GetType().Name}: {cause.Message}{SourceOf(cause)} "
+                    + (mod.Current != null ? "Went back to the previous version." : "The previous version failed to start again too; restart the game."));
+                return names;
+            }
+            Mod.Log.InfoFormat("Reloaded {0} as {1} in {2} ms: {3}; DLLs: {4}; kept from startup: {5}", mod.Name, next.Name, timer.ElapsedMilliseconds,
+                swapped.Summary, string.Join(", ", split.Dlls.Select(d => d.Name)),
+                string.Join(", ", split.Dlls.SelectMany(d => d.Pinned.Keys).Where(k => !k.Contains("<"))));
+            Success($"Reloaded {mod.Name}{(fresh ? " from scratch" : "")} ({timer.ElapsedMilliseconds} ms)");
+            return names;
         }
 
-        /// <summary>The hot DLL is gone: run the version the game started with again. False if the path isn't a whole mod.</summary>
-        bool UnloadWholeMod(string path)
+        /// <summary>The hot DLL is gone: run the version the game started with again. False if it wasn't an ordinary mod's.</summary>
+        bool UnloadWholeMod(string file)
         {
-            if (!m_WholeMods.TryGetValue(path, out WholeMod mod))
+            WholeMod mod = m_WholeMods.Values.FirstOrDefault(m => string.Equals(m.Name + ".dll", file, StringComparison.OrdinalIgnoreCase));
+            if (mod == null)
                 return false;
-            if (mod.Current == null || mod.Current == mod.StartupBuild)
+            if (mod.Current == mod.First || mod.Current == null || !mod.Current.Files.Contains(file, StringComparer.OrdinalIgnoreCase))
                 return true;
-            World.EntityManager.CompleteAllTrackedJobs();
-            List<ComponentSystemBase> systems = RunningSystems(mod);
-            StateCarrier state = StateCarrier.Capture(systems);
-            UiHandover ui = UiHandover.Capture(SnapshotBindings());
-            Stop(mod);
-            ui?.OldBuildRemoved(SnapshotBindings());
-            bool back = TryGoBack(path, mod, mod.StartupBuild, new HashSet<string>(systems.Select(s => s.GetType().FullName)), state);
-            RefreshUi(back ? ui : null);
-            if (back)
+            Swap(mod, mod.First, false, new HashSet<(string, string)>(), out Swapped swapped, out Exception failure);
+            foreach (string note in swapped.Notes)
+                Mod.Log.WarnFormat("{0}: {1}", mod.Name, note);
+            if (failure == null)
+            {
+                Mod.Log.InfoFormat("{0} is back to the version from startup: {1}", mod.Name, swapped.Summary);
                 m_Notify($"{mod.Name}: back to the version from startup");
+            }
             else
-                Mod.Loud.ErrorFormat("{0}: the version from startup failed to start again; restart the game.", mod.Name);
+                Mod.Loud.ErrorFormat(Unwrap(failure), "{0}: the version from startup failed to start again; restart the game.", mod.Name);
             return true;
         }
 
-        WholeMod FindStartupCopy(string name, string loadedFrom, out string problem)
+        WholeMod FindStartupCopy(string name, out string problem)
         {
             problem = SavedSystems.Problem;
             if (problem != null)
                 return null;
-            Assembly startup = AppDomain.CurrentDomain.GetAssemblies()
-                .FirstOrDefault(a => string.Equals(a.GetName().Name, name, StringComparison.OrdinalIgnoreCase));
-            if (startup == null || !File.Exists(loadedFrom))
+            var mod = new WholeMod { Name = name, Startup = new Dictionary<string, Assembly>(), StartupFiles = new Dictionary<string, DllFile>() };
+            string wrong = null;
+            void Add(ExecutableAsset asset, bool isMain)
             {
-                problem = $"the version the game loaded at startup wasn't found at {loadedFrom}";
-                return null;
-            }
-            byte[] image = File.ReadAllBytes(loadedFrom);
-            using (var definition = Colossal.Mono.Cecil.AssemblyDefinition.ReadAssembly(new MemoryStream(image)))
-            {
-                if (definition.MainModule.Mvid != startup.ManifestModule.ModuleVersionId)
+                // Of a library that several mods bring along, the game loads one copy for all.
+                asset = isMain ? asset : asset?.GetUniqueVersionAsset();
+                if (asset?.assembly == null || !isMain && asset.isMod || mod.Startup.ContainsKey(asset.name))
+                    return;
+                if (!File.Exists(asset.path))
+                    wrong = $"the version the game loaded at startup wasn't found at {asset.path}";
+                else
                 {
-                    problem = $"{loadedFrom} was replaced while the game was running, so there is nothing to compare the new build with. Restart the game";
-                    return null;
+                    DllFile file = DllFile.Read(asset.path);
+                    if (file.Id != asset.assembly.ManifestModule.ModuleVersionId)
+                        wrong = $"{asset.path} was replaced while the game was running, so there is nothing to compare the new build with. Restart the game";
+                    mod.Startup[asset.name] = asset.assembly;
+                    mod.StartupFiles[asset.name] = file;
+                    foreach (ExecutableAsset used in asset.references.Values)
+                        Add(used, false);
                 }
             }
+            Add(AssetOf(name), true);
+            problem = wrong;
+            if (wrong != null)
+                return null;
+
             m_SavedSystems = m_SavedSystems ?? new SavedSystems(World);
-            // References from a reloaded build to the mod's own name mean the startup copy.
-            m_LatestByOriginalName[name] = startup;
-            var first = new Build { Assembly = startup, Schedule = ModSplitter.ScheduleOf(image) };
-            return new WholeMod
+            foreach (var dll in mod.Startup)
+                m_LatestByOriginalName[dll.Key] = dll.Value; // in a reloaded build, these names mean the startup copies
+            Dictionary<string, byte[]> images = mod.StartupFiles.ToDictionary(f => f.Key, f => f.Value.Image);
+            mod.Current = mod.First = new Build
             {
                 Name = name,
-                Folder = Path.GetDirectoryName(loadedFrom),
-                Startup = startup,
-                StartupImage = image,
-                StartupBuild = first,
-                Current = first,
+                Types = new BuildTypes(mod.Assemblies, mod.Startup),
+                Schedule = ModSplitter.ScheduleOf(name, images),
+                Images = images,
+            };
+            return mod;
+        }
+
+        Build Load(WholeMod mod, List<ModSplitter.Dll> dlls, ModSplitter.Result split, string suffix, List<string> files)
+        {
+            var types = new BuildTypes(mod.Assemblies, mod.Startup);
+            foreach (ModSplitter.HotDll dll in split.Dlls)
+            {
+                Assembly assembly = dll.Symbols != null ? Assembly.Load(dll.Image, dll.Symbols) : Assembly.Load(dll.Image);
+                m_LatestByOriginalName[dll.HotName] = assembly;
+                types.Replace(dll.Name, assembly, new HashSet<string>(dll.Pinned.Keys));
+            }
+            return new Build { Name = mod.Name + suffix, Types = types, Schedule = split.Schedule, Images = dlls.ToDictionary(d => d.Name, d => d.Image), Files = files };
+        }
+
+        struct Swapped
+        {
+            public string Summary;
+            public List<string> Notes;
+        }
+
+        /// <summary>Stops the running version and starts another. If that one throws, the running version is started again.</summary>
+        void Swap(WholeMod mod, Build next, bool fresh, HashSet<(string, string)> changedInCode, out Swapped swapped, out Exception failure)
+        {
+            World.EntityManager.CompleteAllTrackedJobs();
+            Build old = mod.Current;
+            BuildTypes before = (old ?? mod.First).Types;
+            List<ComponentSystemBase> systems = SystemsOf(mod);
+            var ran = new HashSet<(string, string)>(systems.Select(s => (before.DllOf(s.GetType()), s.GetType().FullName)));
+            int bindingsBefore = CountBindings();
+            StateCarrier state = fresh ? new StateCarrier(before) : new StateCarrier(before, systems.Where(s => !next.Types.Runs(s.GetType())),
+                before.Assemblies.SelectMany(BuildTypes.In).Where(t => before.Runs(t) && !next.Types.Runs(t)));
+            UiHandover ui = UiHandover.Capture(SnapshotBindings());
+            Type tool = PutToolAway(type => Ends(mod, type, next));
+            int stopped = Stop(mod, next);
+            Report(state.PutBack(), "Putting back data that {0} had cleared at the end threw", mod.Name);
+            ui?.OldBuildRemoved(SnapshotBindings());
+            int bindingsAfterStop = CountBindings();
+
+            bool runs = TryStart(mod, next, old, ran, state, changedInCode, out StateCarrier.Writer data, out failure);
+            if (!runs && old != null)
+            {
+                Report(state.PutBack(), "Putting back data of {0} for the previous version threw", mod.Name);
+                runs = TryStart(mod, old, old, ran, state, new HashSet<(string, string)>(), out data, out Exception again);
+                if (!runs)
+                    Mod.Log.ErrorFormat(Unwrap(again), "Going back to the previous version of {0} failed", mod.Name);
+            }
+            if (runs)
+                TakeTool(tool, mod.Current.Types.Now);
+            foreach (Build build in new[] { old, next })
+                if (build != null && build != mod.Current && build != mod.First)
+                    m_Ended.Add(build.Types.Replaced.Select(r => r.Hot), type => mod.Current?.Types.Now(type));
+            string page = RefreshUi(runs ? ui : null);
+            swapped = new Swapped
+            {
+                Summary = $"stopped {stopped} system(s), {SystemsOf(mod).Count} running; bindings {bindingsBefore} -> {bindingsAfterStop} -> {CountBindings()}; "
+                    + $"{page}; {data.Carried} value(s) kept",
+                Notes = failure == null ? data.Notes.ToList() : new List<string>(),
             };
         }
 
-        static ModSplitter.Result Split(WholeMod mod, byte[] image, byte[] symbols, string newName)
+        List<ComponentSystemBase> SystemsOf(WholeMod mod)
         {
-            string managed = Path.GetDirectoryName(typeof(UpdateSystem).Assembly.Location);
-            if (symbols != null)
-            {
-                try { return ModSplitter.Split(image, symbols, mod.StartupImage, newName, managed, mod.Folder); }
-                catch (Exception e) when (e is Colossal.Mono.Cecil.Cil.SymbolsNotMatchingException || e is Colossal.Mono.Cecil.Cil.SymbolsNotFoundException
-                    || e is BadImageFormatException)
-                {
-                    Mod.Log.WarnFormat("No line numbers for {0}: its .pdb can't be used ({1})", newName, e.Message);
-                }
-            }
-            return ModSplitter.Split(image, null, mod.StartupImage, newName, managed, mod.Folder);
+            var result = new List<ComponentSystemBase>();
+            foreach (ComponentSystemBase system in World.Systems)
+                if (mod.Assemblies.ContainsKey(system.GetType().Assembly))
+                    result.Add(system);
+            return result;
         }
 
-        List<ComponentSystemBase> RunningSystems(WholeMod mod) =>
-            mod.Current == null ? new List<ComponentSystemBase>()
-                : SystemsOf(mod.Current.Assembly).Where(s => !mod.Pinned.Contains(s.GetType().FullName)).ToList();
+        static bool Ends(WholeMod mod, Type type, Build next) => mod.Assemblies.ContainsKey(type.Assembly) && !next.Types.Runs(type);
 
-        void Stop(WholeMod mod)
+        /// <summary>Stops everything of the mod that isn't part of the next build. The IMod and other classes that stay go on.</summary>
+        int Stop(WholeMod mod, Build next)
         {
-            if (mod.Current == null)
-                return;
-            InfoPanel.RemoveSectionsOf(World.GetExistingSystemManaged<SelectedInfoUISystem>(), mod.Current.Assembly);
-            Destroy(RunningSystems(mod));
-            // The IMod and other pinned classes keep running, and so do their subscriptions.
-            RemoveGameEvents(mod.Current.Assembly, type => !mod.Pinned.Contains(type.FullName));
-            m_SavedSystems.Stopped(mod.Current.Assembly);
+            List<ComponentSystemBase> systems = SystemsOf(mod).Where(s => Ends(mod, s.GetType(), next)).ToList();
+            Destroy(systems);
+            // Objects of the version from startup may have been made by OnLoad, which isn't run again.
+            var left = new LeftBehind(type => Ends(mod, type, next), type => mod.Startup.ContainsValue(type.Assembly));
+            IEnumerable<Type> staying = mod.Startup.Values.SelectMany(BuildTypes.In).Where(t => !t.ContainsGenericParameters && next.Types.Runs(t));
+            CleanUp(mod.Current?.Name ?? mod.Name, left, LeftBehind.Places(World).Concat(staying));
+            if (mod.Current != null)
+                foreach ((Assembly hot, _) in mod.Current.Types.Replaced)
+                    m_SavedSystems.Stopped(hot);
             mod.Current = null;
+            return systems.Count;
         }
 
-        bool TryGoBack(string path, WholeMod mod, Build to, HashSet<string> systems, StateCarrier state)
-        {
-            try
-            {
-                byte[] image = null, symbols = null;
-                if (to != mod.StartupBuild)
-                {
-                    ModSplitter.Result split = Split(mod, to.Image, to.Symbols, NextName(path));
-                    (image, symbols) = (split.Image, split.Symbols);
-                }
-                if (TryStart(mod, to, image, symbols, to, systems, state, out Exception failure))
-                    return true;
-                Mod.Log.ErrorFormat(Unwrap(failure), "Going back to the previous version of {0} failed", mod.Name);
-            }
-            catch (Exception e)
-            {
-                Mod.Log.ErrorFormat(e, "Going back to the previous version of {0} failed", mod.Name);
-            }
-            return false;
-        }
-
-        /// <summary>Starts a build's systems; image is null for the startup copy. On an exception, removes what it had started.</summary>
-        /// <param name="wanted">The systems that ran before, so that ones OnLoad had skipped stay skipped.</param>
-        bool TryStart(WholeMod mod, Build build, byte[] image, byte[] symbols, Build previous, HashSet<string> wanted, StateCarrier state, out Exception failure)
+        /// <summary>Starts a build's systems. On an exception, removes what it had started.</summary>
+        /// <param name="before">The build that ran before.</param>
+        /// <param name="ran">The systems that ran in it, so that ones OnLoad had skipped stay skipped.</param>
+        bool TryStart(WholeMod mod, Build build, Build before, HashSet<(string, string)> ran, StateCarrier state, HashSet<(string, string)> changedInCode,
+            out StateCarrier.Writer data, out Exception failure)
         {
             failure = null;
             List<IBinding> bindingsBefore = SnapshotBindings();
             mod.Current = build;
+            data = state.For(build.Types, changedInCode);
             try
             {
-                if (image != null)
-                {
-                    build.Assembly = symbols != null ? Assembly.Load(image, symbols) : Assembly.Load(image);
-                    m_SavedSystems.Running(build.Assembly, mod.Startup);
-                }
-                var known = new HashSet<string>(previous?.Schedule.Select(s => s.System) ?? Enumerable.Empty<string>());
+                foreach ((Assembly hot, Assembly startup) in build.Types.Replaced)
+                    if (startup != null)
+                        m_SavedSystems.Running(hot, startup);
+                data.WriteStatics();
+
+                List<ComponentSystemBase> running = SystemsOf(mod);
+                var runningTypes = new HashSet<Type>(running.Select(s => s.GetType()));
+                var known = new HashSet<(string, string)>(before?.Schedule.Select(s => s.System) ?? Enumerable.Empty<(string, string)>());
                 foreach (ModSplitter.Scheduled scheduled in build.Schedule)
                 {
+                    // A system of the game that OnLoad had put into another phase is still there.
+                    if (!build.Types.Has(scheduled.System.Dll) || runningTypes.Contains(build.Types.Find(scheduled.System.Dll, scheduled.System.Name)))
+                        continue;
                     // Systems behind an "if" in OnLoad: only those that ran before, or that are new in this build.
-                    bool skipped = known.Contains(scheduled.System) && !wanted.Contains(scheduled.System);
-                    if (!skipped && !mod.Pinned.Contains(scheduled.System))
-                        Schedule(mod, build, scheduled);
+                    if (!known.Contains(scheduled.System) || ran.Contains(scheduled.System))
+                        Schedule(build, scheduled);
                 }
                 // Systems that nothing schedules, created by other code of the mod.
-                foreach (string name in wanted)
-                    if (build.Assembly.GetType(name) is Type type && !mod.Pinned.Contains(name))
+                foreach ((string dll, string name) in ran.Where(s => !known.Contains(s)))
+                    if (build.Types.Find(dll, name) is Type type)
                         World.GetOrCreateSystemManaged(type);
 
-                // Once before the replay, because a system may set up others from its data there, and once after it, because
-                // a system may also start empty there, as for a freshly loaded city.
-                List<ComponentSystemBase> systems = RunningSystems(mod);
-                state.Apply(systems);
+                List<ComponentSystemBase> started = SystemsOf(mod).Except(running).ToList();
+                data.WriteSystems(started);
                 GameManager gameManager = GameManager.instance;
                 if (gameManager != null && gameManager.gameMode.IsGameOrEditor() && s_OnGameLoadingComplete != null)
                 {
                     Purpose purpose = gameManager.gameMode.IsEditor() ? Purpose.LoadMap : Purpose.LoadGame;
-                    foreach (GameSystemBase system in systems.OfType<GameSystemBase>())
-                        s_OnGameLoadingComplete.Invoke(system, new object[] { purpose, gameManager.gameMode });
+                    data.KeepThrough(() =>
+                    {
+                        foreach (GameSystemBase system in started.OfType<GameSystemBase>())
+                            s_OnGameLoadingComplete.Invoke(system, new object[] { purpose, gameManager.gameMode });
+                    });
+                    data.WriteSystems(started);
                 }
-                (int carried, List<string> left) = state.Apply(systems);
-                if (carried > 0 || left.Count > 0)
-                    Mod.Log.InfoFormat("{0}: carried {1} value(s) over{2}", mod.Name, carried,
-                        left.Count > 0 ? $"; not {string.Join(", ", left)}, whose types were reloaded too" : "");
                 m_SavedSystems.Refresh(true);
                 return true;
             }
             catch (Exception e)
             {
                 failure = e;
-                if (build.Assembly != null)
-                    Stop(mod);
-                mod.Current = null;
+                Stop(mod, before ?? mod.First);
                 RemoveBindingsAddedSince(bindingsBefore);
                 return false;
             }
         }
 
-        void Schedule(WholeMod mod, Build build, ModSplitter.Scheduled scheduled)
+        void Schedule(Build build, ModSplitter.Scheduled scheduled)
         {
-            Type Own(string name) => mod.Pinned.Contains(name) ? mod.Startup.GetType(name, true) : build.Assembly.GetType(name, true);
-            var types = new List<Type> { Own(scheduled.System) };
+            Type Find((string Dll, string Name) type) => build.Types.Has(type.Dll)
+                ? build.Types.Find(type.Dll, type.Name) ?? throw new TypeLoadException($"{type.Name} isn't in {type.Dll}")
+                : Type.GetType($"{type.Name}, {type.Dll}", true);
+            var types = new List<Type> { Find(scheduled.System) };
             if (scheduled.Other != null)
-                types.Add(scheduled.OtherAssembly == null ? Own(scheduled.Other) : Type.GetType($"{scheduled.Other}, {scheduled.OtherAssembly}", true));
+                types.Add(Find(scheduled.Other.Value));
             object[] arguments = scheduled.Phase >= 0 ? new object[] { (SystemUpdatePhase)scheduled.Phase } : new object[0];
             MethodInfo method = s_Scheduling.First(m => m.Name == scheduled.Method && m.GetGenericArguments().Length == types.Count
                 && m.GetParameters().Length == arguments.Length);

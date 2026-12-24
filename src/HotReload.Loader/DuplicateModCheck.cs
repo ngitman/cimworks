@@ -25,7 +25,7 @@ namespace HotReload
                 if (manager == null)
                     return;
                 var groups = manager
-                    .Where(m => m.asset != null && m.isLoaded)
+                    .Where(m => m.asset != null && m.isLoaded && m.asset.isMod) // several mods may bring the same library along
                     .GroupBy(m => m.asset.name, StringComparer.OrdinalIgnoreCase);
                 foreach (var group in groups)
                 {

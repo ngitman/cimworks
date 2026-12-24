@@ -2,25 +2,43 @@
 
 # How it works
 
-On each new DLL in the hot folder, the loader (an `IMod` with a `MonoBehaviour` driver, running outside the ECS
-update loop):
+## From saving a file to the running game
 
-1. pauses the simulation and completes all running jobs;
-2. calls the old version's `IMod.OnDispose`, takes its sections out of the selected-object panel, removes its systems
-   from the game's update schedule, and destroys them (UI systems remove their own bindings);
-3. gives the new assembly a unique name with Cecil and loads it with `Assembly.Load(byte[])`, as the game loads mods;
-4. calls its `IMod.OnLoad` and replays `OnGameLoadingComplete` if a city is open, rolling back on failure;
-5. hands the old bindings' subscribers to the new ones and sends the current values, so the UI page carries on (see below);
-6. resumes.
+1. `cimworks dev` notices the saved file and builds the mod with the official toolchain, but without its slow last step, which
+   is mostly about Burst, and without deploying it. What that needs is passed on the command line (`Cimworks.Hot.targets`), so
+   the mod's project doesn't change.
+2. The build goes into a folder that belongs to this run of the game: `%LOCALAPPDATA%\cs2dev\hot\run-<process number>`. The
+   loader makes it at the start and removes it at the end. After a crash, `cimworks dev` or the next start removes it.
+3. The loader takes the build as soon as it is complete, reads it into memory and deletes the files. Its answer goes back
+   the same way, and `cimworks dev` prints it.
 
-The game has no public way to unschedule a system or to remove a panel section, so step 2 edits the private lists in
-`Game.UpdateSystem` and `SelectedInfoUISystem` by reflection. The full investigation, with evidence from the game's code, is in
-[spike-findings.md](spike-findings.md).
+DLLs that are copied to the hot folder by hand take the same path from here on.
 
-These steps are for a hot module of its own. For a mod that the game loaded itself, as one DLL, the loader replaces only
-what can be replaced: types such as components and the `IMod` stay the ones from startup, and the new build is pointed at
-them. `OnLoad` and `OnDispose` aren't run; the loader reads the schedule from `OnLoad`'s code. [Reloading a one-DLL
-mod](one-dll.md) has the details.
+## The swap
+
+The loader is an `IMod` with a `MonoBehaviour` driver, running outside the ECS update loop. For each new build, it:
+
+1. works out which DLLs and types can be replaced. If something changed that can't, it says so and stops here;
+2. pauses the simulation, completes all running jobs, and reads the mod's data;
+3. removes the old version's systems from the game's update schedule, destroys them (UI systems remove their own bindings),
+   and takes out what the game still has of them ([more](#what-stays-in-memory));
+4. gives the new assemblies unique names with Cecil and loads them with `Assembly.Load(byte[])`, as the game loads mods;
+5. creates the systems that `OnLoad` schedules, gives them the data, and replays `OnGameLoadingComplete` if a city is open,
+   rolling back on failure;
+6. hands the old bindings' subscribers to the new ones and sends the current values, so the UI page carries on (see below);
+7. resumes.
+
+While a city is loading or the game quits, the mod's systems are in between, so a build waits until that is over.
+
+Types such as components and the `IMod` stay the ones from startup, and the new build is pointed at them. `OnLoad` and
+`OnDispose` aren't run; the loader reads the schedule from `OnLoad`'s code. [Reloading a whole mod](one-dll.md) has the
+details, also on how data is kept.
+
+A [hot module of its own](hot-reloadable-mods.md#splitting-the-mod-yourself) is simpler: its `IMod.OnDispose` and `OnLoad`
+really run, everything in it is replaced, and no data is carried over.
+
+The game has no public way to unschedule a system, or to take back a tool or a panel section, so step 3 edits its private
+lists by reflection. The full investigation, with evidence from the game's code, is in [spike-findings.md](spike-findings.md).
 
 ## Keeping the UI page
 
@@ -35,19 +53,44 @@ called before getValueUnsafe!`: the old page, already cut off from the game, fai
 
 ## When a build fails: rollback
 
-If the new build throws while loading (in `OnLoad`, in a system's `OnCreate`, or in the replayed
-`OnGameLoadingComplete`), the loader tears down whatever it had created and loads the previous good build again. An
-error pops up in game with the reason and the outcome:
+If the new build throws while starting (in a system's `OnCreate`, in the replayed `OnGameLoadingComplete`, or in a hot
+module's `OnLoad`), the loader tears down whatever it had created and starts the previous good build again, with its data. An
+error pops up in game with the reason and the outcome, and `cimworks dev` prints it too:
 
 ```
-Hot reload of MyMod.Hot.dll failed: InvalidOperationException: … (MySystem.cs:42) Rolled back to the previous build
-(MyMod.Hot.hot2, now loaded as MyMod.Hot.hot4).
+Hot reload of MyMod failed: InvalidOperationException: … (MySystem.cs:42) Went back to the previous version.
 ```
 
 A DLL that can't be read, or that breaks the rules above, is refused before anything is touched, so the running
-version keeps working. What a system whose `OnCreate` threw left behind is cleaned up too: bindings, panel sections, and its
-subscriptions to the game's load events, which would otherwise stop the next city from loading. Other side effects
-(subscriptions to anything else, entities) can't be seen by the loader and stay until you quit;
+version keeps working. What a system whose `OnCreate` threw left behind is cleaned up too: bindings, panel sections, tools, and
+event handlers, such as those for the game's load events, which would otherwise stop the next city from loading. Its
+`OnDestroy` isn't run, because it could save data that isn't there yet, so native memory and entities that it had made stay;
 see [spike-findings.md](spike-findings.md#rollback-added-2026-12-11).
 
 Exceptions thrown later, in a system's `OnUpdate`, are not rolled back: the game catches and logs them as usual.
+
+## What stays in memory
+
+.NET under Unity's Mono can't unload code, so the code of every build stays until the game ends. That is little, but one
+forgotten reference would also keep an old system with everything it has. So after a swap, the loader
+
+- looks through all systems and managers of the game, its settings and Unity's own events, and takes out what leads to the
+  old version: event handlers, tools, panel sections, and functions that the game calls every frame. `HotReload.log` lists
+  them;
+- lets go of the UI library's handlers for the removed bindings, which the library would keep for as long as the page lives;
+- clears the static fields of the replaced build. That happens a minute later, because work that it had started in the
+  background may still use them. The version from startup keeps its own, since it may have to run again.
+
+What only the mod knows about, it has to undo in `OnDestroy`: native memory, Unity objects, threads, and Harmony patches that a
+system applies. If a system still has native memory after that, the terminal and the log name the field.
+
+## When the game ends
+
+Windows takes back all memory of a program that ends, whether you quit it, it crashes, or you end it in the Task Manager. So
+only files and other programs could be left over:
+
+- **The folder for builds** goes when you quit. After a crash, `cimworks dev` or the next start removes it.
+- **`cimworks dev`** notices that the game is gone, also in the middle of a build. It builds the mod normally, and then waits
+  for you to start the game again or to stop.
+- **The .NET build tools** stay for a while after the last build to make the next one faster, as after any `dotnet build`, and
+  then end by themselves.

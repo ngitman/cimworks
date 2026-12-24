@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<!-- A mod with everything that the game's modding toolchain adds code for. run.sh builds V1 normally, and the others as hot builds. -->
+	<PropertyGroup>
+		<Case Condition="'$(Case)' == ''">V1</Case>
+		<Systems Condition="'$(Systems)' == ''">Systems.cs</Systems>
+		<EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+		<DefineConstants>$(DefineConstants);$(Case)</DefineConstants>
+		<OutputPath>bin\$(Case)\</OutputPath>
+		<IntermediateOutputPath>obj\$(Case)\</IntermediateOutputPath>
+		<AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+	</PropertyGroup>
+
+	<Import Project="$([System.Environment]::GetEnvironmentVariable('CSII_TOOLPATH', 'EnvironmentVariableTarget.User'))\Mod.props" />
+	<PropertyGroup>
+		<!-- Not into the game's Mods folder. -->
+		<LocalModsPath>$(MSBuildProjectDirectory)\bin\Mods</LocalModsPath>
+	</PropertyGroup>
+	<Import Project="$([System.Environment]::GetEnvironmentVariable('CSII_TOOLPATH', 'EnvironmentVariableTarget.User'))\Mod.targets" />
+	<!-- Compiling for Burst takes most of the time and changes nothing in the DLL. The tool leaves a folder where it runs. -->
+	<Target Name="WithoutBurst" AfterTargets="ModPostProcessorConfig" Condition="'$(NeedBuild)' == 'true'">
+		<PropertyGroup>
+			<ModPostProcessorArgs>cd /d "$(IntermediateOutputPath)" &amp;&amp; $(ModPostProcessorArgs.Replace(' -p Windows', '').Replace(' -p macOS', '').Replace(' -p Linux', ''))</ModPostProcessorArgs>
+		</PropertyGroup>
+	</Target>
+
+	<ItemGroup>
+		<Compile Include="Mod.cs;$(Systems)" />
+		<Reference Include="Game"><Private>false</Private></Reference>
+		<Reference Include="Colossal.Core"><Private>false</Private></Reference>
+		<Reference Include="UnityEngine.CoreModule"><Private>false</Private></Reference>
+		<Reference Include="Unity.Burst"><Private>false</Private></Reference>
+		<Reference Include="Unity.Collections"><Private>false</Private></Reference>
+		<Reference Include="Unity.Entities"><Private>false</Private></Reference>
+		<Reference Include="Unity.Mathematics"><Private>false</Private></Reference>
+	</ItemGroup>
+</Project>

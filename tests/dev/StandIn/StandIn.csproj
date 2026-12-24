@@ -1,0 +1,20 @@
+<Project>
+	<!--
+		Plays the game for `cimworks dev`, which looks for a process of this name. Has the loader's code up to the point where
+		Unity is needed. A .NET 8 program, unlike the rest of the repository, so without Directory.Build.props.
+	-->
+	<PropertyGroup><ImportDirectoryBuildProps>false</ImportDirectoryBuildProps></PropertyGroup>
+	<Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+	<PropertyGroup>
+		<OutputType>Exe</OutputType>
+		<TargetFramework>net8.0</TargetFramework>
+		<RollForward>Major</RollForward>
+		<AssemblyName>Cities2</AssemblyName>
+	</PropertyGroup>
+	<ItemGroup>
+		<Reference Include="Colossal.Mono.Cecil"><HintPath>$(CSII_MANAGEDPATH)\Colossal.Mono.Cecil.dll</HintPath></Reference>
+		<Compile Include="../../../src/HotReload.Loader/ModSplitter*.cs;../../../src/HotReload.Loader/ModDlls.cs" />
+		<Compile Include="../../../src/HotReload.Loader/BuildInbox.cs;../../../src/HotReload.Loader/HotFolder.cs" />
+	</ItemGroup>
+	<Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+</Project>

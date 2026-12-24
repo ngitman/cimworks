@@ -8,11 +8,13 @@ namespace Case {
   internal sealed class KeepOnReloadAttribute : Attribute { }
   public enum Kind { A, B }
   public struct Inner { public int X; }
-  public struct Marker : IComponentData { public int Value; internal Kind Kind; public Inner Inner; }
+  public struct Marker : IComponentData { public int Value; internal Kind Kind; public Inner Inner; public Rules.Side Side; }
   public struct Item : IBufferElementData { public Entity E; }
   public sealed class CaseMod : IMod {
     internal static int s_Loads; public static string Name { get; private set; } = "startup";
-    public void OnLoad(UpdateSystem u) { s_Loads++; u.UpdateAt<StoreSystem>(SystemUpdatePhase.GameSimulation); Register(u);
+    static string s_Logged; internal static void Connect() => Rules.RuleBook.Log = text => s_Logged = text + Name;
+    internal static string LoggedBy(Action<string> log) { log?.Invoke(""); return s_Logged; }
+    public void OnLoad(UpdateSystem u) { s_Loads++; Connect(); u.UpdateAt<StoreSystem>(SystemUpdatePhase.GameSimulation); Register(u);
 #if V2
       u.UpdateAfter<NewSystem, Game.UI.InGame.SelectedInfoUISystem>(SystemUpdatePhase.UIUpdate);
 #endif
@@ -33,7 +35,6 @@ namespace Case {
 #endif
   }
   internal sealed class Row { internal int Hits; private string m_Note = "n"; internal class Deep { internal int V = 5; } internal Deep D = new Deep(); internal string Note => m_Note; }
-  internal static class Cache { internal static int Uses; }
   public partial class StoreSystem : GameSystemBase, IDefaultSerializable, ISerializable {
     protected override void OnUpdate() { } public void SetDefaults(Context c) { }
     public void Serialize<TWriter>(TWriter w) where TWriter : IWriter => w.Write(1); public void Deserialize<TReader>(TReader r) where TReader : IReader { r.Read(out int _); } }
@@ -50,9 +51,9 @@ namespace Case {
   [BurstCompile] struct ChunkJob : IJobChunk { public ComponentTypeHandle<Marker> H; public BufferTypeHandle<Item> B; public NativeList<Marker> Out;
     public void Execute(in ArchetypeChunk c, int i, bool m, in v128 mask) { var a = c.GetNativeArray(ref H); var b = c.GetBufferAccessor(ref B); Out.Add(a[0]); if (b[0].Length > 0) Out.Add(default); } }
   static class Helper<T> where T : unmanaged, IComponentData { public static string What() => typeof(T).Assembly.GetName().Name + "/" + typeof(List<T>).GenericTypeArguments[0].Assembly.GetName().Name; }
-  [AttributeUsage(AttributeTargets.Class)] class TagAttribute : Attribute { public Type T; public TagAttribute(Type t) { T = t; } }
-  [Tag(typeof(Marker))] public static class Entry {
-    static IEnumerable<Marker> Iterate(int n) { for (int i = 0; i < n; i++) yield return new Marker { Value = i, Kind = Kind.B, Inner = new Inner { X = i * 2 } }; }
+  [AttributeUsage(AttributeTargets.Class)] class TagAttribute : Attribute { public Type T; public Rules.Side Side; public Rules.Level Level; public TagAttribute(Type t) { T = t; } }
+  [Tag(typeof(Marker), Side = Rules.Side.Right, Level = Rules.Level.High)] public static class Entry {
+    static IEnumerable<Marker> Iterate(int n) { for (int i = 0; i < n; i++) yield return new Marker { Value = i, Kind = Kind.B, Inner = new Inner { X = i * 2 }, Side = Rules.Side.Right }; }
     static async Task<Row> Later(string k) { await Task.Yield(); var r = Session.Get(k); r.Hits += 10; return r; }
     static int Version =>
 #if V2
@@ -60,8 +61,7 @@ namespace Case {
 #else
       1;
 #endif
-    public static void Run(Assembly startup) {
-      int bad = 0; void Is(string what, object got, object want) { bool ok = Equals(got, want); if (!ok) bad++; Console.WriteLine((ok ? "PASS " : "FAIL ") + what + ": " + got + (ok ? "" : " want " + want)); }
+    public static void Run(Assembly startup, Action<string, object, object> Is) {
       object Old(string type, string m, params object[] args) => startup.GetType("Case." + type).GetMethod(m, BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static).Invoke(null, args);
       Is("runs the new code", Version, 2);
       Is("component is the startup type", typeof(Marker).Assembly, startup); Is("enum and struct inside it too", typeof(Kind).Assembly == startup && typeof(Inner).Assembly == startup, true);
@@ -69,8 +69,9 @@ namespace Case {
       Old("Session", "Bump"); Is("static data is shared", Session.Bump(), 2);
       var row = (Row)Old("Session", "Get", "k"); row.Hits = 3; Is("objects cross both ways", Session.Get("k").Hits, 3); Is("async + internal member", Later("k").Result.Hits, 13); Is("nested class in a pinned one", row.D.V, 5);
       int raised = 0; Session.Changed += () => raised += row.Hits; Old("Session", "Raise"); Is("new lambda on a pinned event", raised, 13);
-      Is("IMod statics", CaseMod.Name, "startup"); Is("typeof in an attribute", typeof(Entry).GetCustomAttribute<TagAttribute>().T, typeof(Marker));
-      Is("ordinary static data starts over", Cache.Uses, 0); Is("job handle type", typeof(ChunkJob).GetField("H").FieldType.GenericTypeArguments[0].Assembly, startup);
-      Console.WriteLine(bad == 0 ? "ALL PASS" : bad + " FAILED"); }
+      Is("IMod statics", CaseMod.Name, "startup"); var tag = typeof(Entry).GetCustomAttribute<TagAttribute>(); Is("typeof in an attribute", tag.T, typeof(Marker)); Is("enums of the other DLL in it, one that stays and one that doesn't", (tag.Side, tag.Level), (Rules.Side.Right, Rules.Level.High));
+      Is("a component's enum from the other DLL stays too", typeof(Rules.Side).Assembly.GetName().Name + Session.Pick(Iterate(2)).Side, "CaseLibRight"); static Rules.Side Later2(Rules.Side s = Rules.Side.Right) => s; Is("and as a default value", Later2(), Rules.Side.Right);
+       Is("job handle type", typeof(ChunkJob).GetField("H").FieldType.GenericTypeArguments[0].Assembly, startup);
+    }
   }
 }

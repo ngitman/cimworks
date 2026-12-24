@@ -266,10 +266,10 @@ impl<'a> View<'a> {
         match kind {
             Kind::Mod => true,
             Kind::Reloader => {
-                // Trouble with the reloader itself concerns every mod. Messages about one mod name its DLL.
+                // Trouble with the reloader itself concerns every mod.
                 let trouble = entry.is_error() || entry.is_warning();
                 entry.mentions(self.name)
-                    || (trouble && !entry.lines[0].contains(".dll"))
+                    || (trouble && !self.is_about_another_mod(&entry.lines[0]))
                     || (entry.is_error() && self.options.all_errors)
             }
             Kind::Game => {
@@ -281,6 +281,14 @@ impl<'a> View<'a> {
                 !repeated && (self.options.all_errors || entry.mentions(self.name))
             }
         }
+    }
+
+    /// For a message of the hot reloader that doesn't name this mod. It names other mods, or the DLL of a module.
+    fn is_about_another_mod(&self, message: &str) -> bool {
+        message.contains(".dll")
+            || local_mods(&self.options.user_data)
+                .iter()
+                .any(|name| mentions(message, name))
     }
 
     fn no_log_yet(&self) -> String {

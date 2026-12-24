@@ -84,8 +84,11 @@ sealed class GamePaths
         if (Environment.GetEnvironmentVariable("CS2DEV_TEST_SANDBOX") == "1"
             && !string.Equals(UserData, Resolve(null).UserData, StringComparison.OrdinalIgnoreCase))
             return false;
-        return Process.GetProcessesByName("Cities2").Length > 0;
+        using Process? game = Game();
+        return game != null;
     }
+
+    public static Process? Game() => Process.GetProcessesByName("Cities2").FirstOrDefault();
 
     /// <summary>
     /// Always through Steam: starting Cities2.exe directly fails ("A platform service integration failed to

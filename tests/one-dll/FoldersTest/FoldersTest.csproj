@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+	<ItemGroup>
+		<Compile Include="../../../src/HotReload.Loader/BuildInbox.cs;../../../src/HotReload.Loader/HotFolder.cs" />
+		<Compile Include="../../../src/HotReload.Loader/ModSplitter*.cs;../../../src/HotReload.Loader/ModDlls.cs" />
+		<Reference Include="Colossal.Mono.Cecil"><Private>false</Private></Reference>
+	</ItemGroup>
+</Project>

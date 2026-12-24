@@ -51,6 +51,17 @@ is in [spike-findings.md](spike-findings.md).
   subscribed to the game's load events. Fixed and repeated in game. Details: [one-dll.md](one-dll.md).
 - **2026-12-14, first full-size one-DLL mod:** passed in game, with no changes to the loader. Details:
   [one-dll.md](one-dll.md#in-the-game).
+- **2026-12-22, hot reload without any setup:** `cimworks dev` builds the mod, starts the game through Steam and swaps in what is
+  saved. A mod's other DLLs reload too. Data is kept without marks, also when its classes change, and `[NonSerialized]` opts
+  out. Each run of the game has its own folder for builds, which goes away with it. Tested on the game's runtime and with a
+  stand-in for the game ([one-dll.md](one-dll.md#checked-outside-the-game)).
+- **2026-12-23, the same in the game:** passed with the sample mod and a library of its own. It also showed that old systems
+  stayed in memory after a reload, and reading the game's code turned up more that could stay, such as a mod's tool in the
+  game's list of tools. The loader now takes out what the game still has of an old build
+  ([how](how-it-works.md#what-stays-in-memory)), which a second run confirmed. That run also tried Election Atlas, which
+  reloaded but lost data that a read-only list was part of. Fixed since, as were two things that didn't show up with these two
+  mods: hot builds had no code behind `SystemAPI` and `IJobEntity`, and a mod with an `ISystem` was told to restart after every
+  change. Next: Election Atlas in the game again.
 - **2026-12-13, UI hot swap prototype:** `src/cimworks-ui` swapped the sample's UI in the game without a page reload
   (79 ms after sending), and kept an error inside the component that threw.
 
@@ -61,10 +72,17 @@ is in [spike-findings.md](spike-findings.md).
 - **The `cimworks` command stays C#** (2026-12-15). Porting it to Rust was considered and dropped: it would do the same
   and need libraries for what .NET has built in. New parts that can be a program of their own may be Rust, like
   `cimworks-logs`.
-- **Cimworks does the splitting, not the mod** (2026-12-13). A mod stays one DLL; an author writes one attribute at most.
+- **Cimworks does the splitting, not the mod** (2026-12-13; since 2026-12-22 without any mark). Nothing in a mod's code or
+  project is about hot reload. Data is kept unless a field opts out, because most of it should be, and a forgotten mark only
+  showed once the data was gone.
+- **No injection framework** (2026-12-22). Considered: state objects that Cimworks injects into systems, the way Google Guice
+  would. Injection answers who makes an object, and the game already does that: `World.GetOrCreateSystemManaged` makes each
+  system once and gives it to whoever asks. The question here is what becomes of the data when its class is replaced, and
+  injected state would tie the mod that players get to a Cimworks DLL. Injection does fit where a test wants to swap a system
+  of the game for a stand-in, see [below](#test-mods-without-opening-the-game-first-probe-2026-12-22).
 - **Its own open-source repo**, not part of Election Atlas. No CS2 hot reloader exists that we could find.
-- **Not a mod dependency.** It's a dev-only tool: it reflects into private game fields, and leaks every old
-  assembly until quit. Players never install it, and the mod never references it.
+- **Not a mod dependency.** It's a dev-only tool: it reflects into private game fields, and the code of every old
+  build stays in memory until quit. Players never install it, and the mod never references it.
 
 ## Step 1: in-game test of the proof of concept (gate)
 
@@ -166,7 +184,8 @@ known, dev mode must make sure the store copy is off. The options:
 
 1. **Hot reloader**: this repo's loader (steps 1–2 above).
 2. **Mode switcher**: above.
-3. **Launch**: build, deploy, launch through Steam with dev flags, continue the last save.
+3. **Launch**: build, deploy, launch through Steam. **Built 2026-12-22** as part of `cimworks dev`. Open: continuing the last
+   save by itself.
 4. **Logs**: one live view of the mod's log plus `Player.log` exceptions, filtered to that mod. **Built 2026-12-15** as
    `cimworks logs` (`src/cimworks-logs`, Rust). Tested on copies of real logs and with a pretend game session; not yet
    next to the running game.
@@ -175,18 +194,40 @@ known, dev mode must make sure the store copy is off. The options:
 6. **Release**: preflight, version bump, Release build, payload check, zip + hash, publish with a confirmation
    (generalized from Election Atlas's release script). **Built 2026-12-14** as `cimworks release`; `tests/release` runs it
    against stand-ins for the toolchain and the publisher. Next: a first real upload, then GitHub releases and UI-only mods.
-7. **New-mod template**: one DLL, with `[KeepOnReload]` and the hot build already set up.
+7. **New-mod template**: not needed for hot reload any more, since a mod from the toolchain's own template works as it is.
 
-### Later: test mods without opening the game (idea, 2026-12-14, not started)
+### Test mods without opening the game (first probe, 2026-12-22)
 
-Run the game's simulation as a background process with no window, load a save and a mod into it, step the simulation, and
-report PASS/FAIL. Mod logic could then be tested from the command line, without opening the game.
+The goal is `cimworks test`: a mod's tests run in seconds, without the game and without a city to load.
 
-- **Have:** `tests/one-dll/MonoHost` runs code on the game's own Mono runtime without the game. Unity's engine isn't
-  there, so systems and saves don't run.
-- **Find out first:** whether the game starts without graphics (Unity's `-batchmode -nographics`), given that it has to be
-  launched through Steam.
-- **Wouldn't cover:** anything on screen. UI still needs the game or a browser test.
+**What the probe showed.** A small program started the game's own Mono runtime and played Unity's engine: 30 of its 8,864
+native calls got a real answer (memory, jobs, logging, folders), and the others return nothing. In it:
+
+- a mod DLL from the official toolchain ran a system with a query and a job (`IJobChunk`) in a real ECS world, with the right
+  results, in 0.4 seconds all told
+- all 2,148 component types of the game and the mod registered, in 0.8 seconds
+- with an empty `GameManager`, 2 of the sample's 3 systems and 2 of Election Atlas's 13 started and updated. The others stop
+  at systems of the game that want its UI, input or tutorials
+
+So a mod's own logic can be tested this way, and the work is in the stand-ins. What to watch for:
+
+- **The game's code really runs, with real file access.** One of its systems tried to create a file in the root of the drive,
+  because the probe gave it no temporary folder. Every path has to lead to a folder of the test's own.
+- Jobs ran right away, one after the other, without Burst. Such a test says nothing about races or speed.
+
+**Three steps, each useful without the next:**
+
+1. **Logic.** A test makes entities, updates a system of the mod and checks what came out. Tests are in a project of their own,
+   so the mod still only defines the mod. **Built 2026-12-23** as [`cimworks test`](testing.md). Open: `cimworks dev` could run
+   them after every save, before the swap.
+2. **Stand-ins for the game's systems.** A test says what a system gets when it asks the world for one: the real one, or a small
+   one with fixed answers, such as a clock or a population. This is where the idea behind Guice fits. Best grown from what real
+   mods need, one system at a time.
+3. **The real game, by itself.** Start it through Steam, load a small test city, run the mod's checks, report through the folder
+   that `cimworks dev` uses, and quit. Takes minutes, but covers saves, the UI and other mods. Find out first whether the game
+   can start without graphics (Unity's `-batchmode -nographics`), given that it has to be launched through Steam.
+
+The first two don't cover anything on screen, nor saves. They can miss what only the real game does, so step 3 stays the last word.
 
 Form: a `cimworks` command (a .NET tool, so it's C# like the loader and installs with one `dotnet tool install`)
 plus the always-loaded dev mod (the loader, later with a small in-game dev panel).
