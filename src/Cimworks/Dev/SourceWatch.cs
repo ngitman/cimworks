@@ -9,8 +9,8 @@ namespace Cimworks.Dev;
 /// <summary>Notices when a source file of the mod is saved.</summary>
 sealed class SourceWatch : IDisposable
 {
-    /// <summary>Editors save in several steps, and "save all" or a branch switch changes many files.</summary>
-    static readonly TimeSpan s_Settle = TimeSpan.FromMilliseconds(300);
+    /// <summary>Editors save in several steps, and "save all" or a branch switch changes many files. But this is part of every wait.</summary>
+    static readonly TimeSpan s_Settle = TimeSpan.FromMilliseconds(100);
 
     readonly List<FileSystemWatcher> m_Watchers = new();
     readonly Dictionary<string, string> m_Contents = new(StringComparer.OrdinalIgnoreCase);
@@ -39,12 +39,20 @@ sealed class SourceWatch : IDisposable
         }
     }
 
-    void Look(string folder, string path)
+    /// <summary>The files that it watches.</summary>
+    public IEnumerable<string> Files() => m_Watchers.SelectMany(w => ModProject.Walk(w.Path, depth: 20)).Where(Counts);
+
+    /// <summary>Not the UI, and not what editors keep for themselves.</summary>
+    bool Counts(string path)
     {
         string name = Path.GetFileName(path);
-        if (ModProject.IsGenerated(Path.Combine(Path.GetRelativePath(folder, path), "x")) || Directory.Exists(path)
-            || m_Ui != null && path.StartsWith(m_Ui, StringComparison.OrdinalIgnoreCase)
-            || name.StartsWith('.') || name.EndsWith('~') || name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase))
+        return !(m_Ui != null && path.StartsWith(m_Ui, StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith('.') || name.EndsWith('~') || name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase));
+    }
+
+    void Look(string folder, string path)
+    {
+        if (ModProject.IsGenerated(Path.Combine(Path.GetRelativePath(folder, path), "x")) || Directory.Exists(path) || !Counts(path))
             return;
         string now;
         try { now = File.Exists(path) ? Candidate.Sha256(path) : "gone"; }

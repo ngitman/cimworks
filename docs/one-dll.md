@@ -25,7 +25,7 @@ reference.
 
 The csproj doesn't change either: `Cimworks.Hot.targets` is passed on the command line, turns off the toolchain's post
 processor and its deploy step with the toolchain's own switch (`NeedBuild`), and copies the DLLs of the mod and of the
-projects it references.
+projects it references. It also notes how they were compiled, for [quick builds](how-it-works.md#quick-builds).
 
 ## How
 
@@ -100,9 +100,20 @@ Reloaded jobs run as managed code, not Burst, as with separate hot modules.
 
 `tests/dev/run.sh` runs the real `cimworks dev` against a stand-in for the game: a change in either DLL, a compile error, a
 refused change, starting over, installing the loader, the game closing during a build, and what is left in the folders after it
-closes or crashes. An installed copy of the command also did this with the sample and with Election Atlas, both exactly as they
-are. From saving a file until the build was ready to swap in, it took about 1.5 seconds for the sample, and 2 to 3 for Election
-Atlas with a change in its model library.
+closes or crashes. It also checks which saves take a [quick build](how-it-works.md#quick-builds) and which a whole one: new and
+removed files, a changed project, changed settings in the folder above, and a project with a build step that changes the DLL.
+
+The command also did this with the sample and with Election Atlas, both exactly as they are. From saving a file until the build
+was ready to swap in, on a PC with little else to do, it took:
+
+| | Quick build | Whole build |
+|---|---|---|
+| Sample | 0.3 s | 0.9 s |
+| Election Atlas | 0.5 s | 1.4 s |
+| Election Atlas, a change in its model library | 0.4 s | |
+
+The quick builds of Election Atlas had the DLLs that MSBuild makes from the same code, byte for byte. The one exception: after
+a change inside a method of the library, the mod's DLL is the one from before, so its ids and checksums are too.
 
 Election Atlas (its December 2026 code, main DLL and model library) with changes in both DLLs: only `Mod`, `Setting` and
 nine small types that `Setting` uses stay. All 2,790 references resolve, all 1,658 methods compile, and splitting takes about
@@ -120,6 +131,8 @@ used in a job, data saved with the city and UI bindings, and builds in four vers
 ## In the game
 
 ### The current version
+
+Both runs were before there were quick builds.
 
 First run, 2026-12-23: `cimworks dev` with the sample mod, to which a library was added, in a loaded city:
 
@@ -171,5 +184,5 @@ Third run, 2026-12-14, with a full-size mod as one DLL in a loaded city:
 - Work that was under way when the reload came carried on, or started again and finished.
 - Saving and loading after the reloads kept the data. The same save then loaded in a fresh start with the loader removed.
 
-**Not checked in the game yet:** with the current version, a full-size mod that keeps all of its data, a mod that uses `SystemAPI`
-or `IJobEntity`, saving and loading after a reload, and the clean-up after a crash.
+**Not checked in the game yet:** with the current version, quick builds, a full-size mod that keeps all of its data, a mod that
+uses `SystemAPI` or `IJobEntity`, saving and loading after a reload, and the clean-up after a crash.

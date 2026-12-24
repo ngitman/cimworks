@@ -4,15 +4,41 @@
 
 ## From saving a file to the running game
 
-1. `cimworks dev` notices the saved file and builds the mod with the official toolchain, but without its slow last step, which
-   is mostly about Burst, and without deploying it. What that needs is passed on the command line (`Cimworks.Hot.targets`), so
-   the mod's project doesn't change.
+1. `cimworks dev` notices the saved file and builds the mod. If only code changed, that is a [quick build](#quick-builds) with
+   the C# compiler alone. Otherwise the official toolchain builds it, but without its slow last step, which is mostly about
+   Burst, and without deploying it. What that needs is passed on the command line (`Cimworks.Hot.targets`), so the mod's
+   project doesn't change.
 2. The build goes into a folder that belongs to this run of the game: `%LOCALAPPDATA%\cs2dev\hot\run-<process number>`. The
    loader makes it at the start and removes it at the end. After a crash, `cimworks dev` or the next start removes it.
 3. The loader takes the build as soon as it is complete, reads it into memory and deletes the files. Its answer goes back
    the same way, and `cimworks dev` prints it.
 
 DLLs that are copied to the hot folder by hand take the same path from here on.
+
+## Quick builds
+
+A whole build goes through MSBuild, which takes most of its time to find out that a single file changed. So `cimworks dev`
+leaves MSBuild out when it can. During a whole build, every project notes how MSBuild called the C# compiler and which files
+that read. At the next save, `cimworks dev` looks at the dates of those files, and if nothing but code is different, it calls
+the compiler the same way by itself (`QuickBuild`). A library that changed is compiled first, and then the mod, but only if
+something that the mod can see of the library is different. A change inside a method isn't.
+
+A save still takes a whole build:
+
+- the first time, and for **R**;
+- if a file is new, gone or renamed, or anything but code changed: the project, a package, a file that goes into the DLL, or
+  settings in a folder above, such as `Directory.Build.props`;
+- always, if the project has build steps of its own that change the DLL. `cimworks dev` says so.
+
+The last point isn't left to chance. After every whole build, while the game is busy with it, the compiler alone makes the
+same DLLs once more. Only if they are the same byte for byte, the next builds are quick ones. If you save again before that is
+done, the next build is a whole one too.
+
+Two things aren't noticed: that a build step would now write different code, because it reads the mod's other code, and that an
+MSBuild file outside the mod's repository changed, if the project imports it. **R** covers both.
+
+Quick builds don't touch the project's `obj` and `bin` folders. For any other build, the changed files are simply newer than
+its last DLL, so it compiles them.
 
 ## The swap
 

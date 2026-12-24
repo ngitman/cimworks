@@ -24,13 +24,17 @@ sealed class DevCommand
 
     readonly GamePaths m_Paths;
     readonly ModProject m_Project;
+    readonly SourceWatch m_Watch;
+    readonly QuickBuild m_Quick;
     readonly BlockingCollection<char> m_Keys = new();
     string m_LastBuild = "";
 
-    DevCommand(GamePaths paths, ModProject project)
+    DevCommand(GamePaths paths, ModProject project, SourceWatch watch)
     {
         m_Paths = paths;
         m_Project = project;
+        m_Watch = watch;
+        m_Quick = new QuickBuild(project, watch);
         new Thread(ReadKeys) { IsBackground = true }.Start();
     }
 
@@ -40,7 +44,9 @@ sealed class DevCommand
         {
             if (args.Length > 1 || args.Length == 1 && args[0].StartsWith('-'))
                 throw new ReleaseException("Usage: cimworks dev [the mod's project or folder]");
-            return new DevCommand(paths, ModProject.Open(args.FirstOrDefault())).Run();
+            ModProject project = ModProject.Open(args.FirstOrDefault());
+            using var watch = new SourceWatch(project.ProjectFolders(), project.UiFolder());
+            return new DevCommand(paths, project, watch).Run();
         }
         catch (ReleaseException e)
         {
@@ -51,18 +57,17 @@ sealed class DevCommand
 
     int Run()
     {
-        using var watch = new SourceWatch(m_Project.ProjectFolders(), m_Project.UiFolder());
         using Process? running = GamePaths.Game();
         if (running == null)
         {
             InstallLoader();
-            return StartAndFollow(watch);
+            return StartAndFollow();
         }
         Say($"The game is already running. {m_Project.Name} gets your latest code now.");
-        return Follow(running, watch, swapNow: true) ? StartAndFollow(watch) : 0;
+        return Follow(running, swapNow: true) ? StartAndFollow() : 0;
     }
 
-    int StartAndFollow(SourceWatch watch)
+    int StartAndFollow()
     {
         while (true)
         {
@@ -70,16 +75,16 @@ sealed class DevCommand
             while (!Build(null))
             {
                 Say("Fix it and save; it is built again then. Q: stop");
-                while (!watch.TryTake())
+                while (!m_Watch.TryTake())
                     if (NextKey(100) == 'q')
                         return 1;
             }
-            watch.TryTake();
+            m_Watch.TryTake();
             WarnAboutStoreCopy();
             Say("Starting the game through Steam...");
             GamePaths.LaunchThroughSteam(null);
             using Process? game = WaitForGame();
-            if (game == null || !Follow(game, watch, swapNow: false))
+            if (game == null || !Follow(game, swapNow: false))
                 return 0;
         }
     }
@@ -103,7 +108,7 @@ sealed class DevCommand
     }
 
     /// <summary>Swaps in what is saved until the game closes. False if the user stops.</summary>
-    bool Follow(Process game, SourceWatch watch, bool swapNow)
+    bool Follow(Process game, bool swapNow)
     {
         GameInbox? inbox = WaitForLoader(game, out bool stopped);
         if (stopped)
@@ -114,10 +119,10 @@ sealed class DevCommand
             bool fresh = false;
             while (!game.HasExited)
             {
-                if (swapNow || watch.TryTake())
+                if (swapNow || m_Watch.TryTake())
                     Swap(inbox, game, fresh);
                 (swapNow, fresh) = (false, false);
-                char key = NextKey(100);
+                char key = NextKey(20);
                 if (key == 'q')
                 {
                     if (m_LastBuild.Length > 0)
@@ -178,7 +183,7 @@ sealed class DevCommand
     void BuildAndSend(GameInbox inbox, Process game, bool fresh)
     {
         string folder = inbox.NewBuild();
-        if (!Build(folder))
+        if (!Build(folder, quick: !fresh))
         {
             GameInbox.Discard(folder);
             return;
@@ -188,10 +193,12 @@ sealed class DevCommand
         {
             GameInbox.Discard(folder);
             Say("Nothing in the code changed.");
+            Check(inbox);
             return;
         }
         m_LastBuild = build;
         string file = inbox.Send(folder, fresh);
+        Check(inbox); // while the game takes the build
         var waiting = Stopwatch.StartNew();
         bool hinted = false;
         while (!game.HasExited)
@@ -210,8 +217,15 @@ sealed class DevCommand
         }
     }
 
+    void Check(GameInbox inbox)
+    {
+        if (!m_Quick.Check(inbox))
+            Say("The C# compiler alone makes a different DLL than this project's build, so every save takes a whole build.");
+    }
+
     /// <param name="hotFolder">Null for a normal build, which ends up in the Mods folder.</param>
-    bool Build(string? hotFolder)
+    /// <param name="quick">Without MSBuild, if only the code changed.</param>
+    bool Build(string? hotFolder, bool quick = false)
     {
         // What "dotnet build" runs too. But that leaves two empty folders and a log in the temp folder every time (seen with SDK 8.0.101).
         var args = new List<string> { "msbuild", m_Project.File, "-restore", "-p:Configuration=Debug", "-nologo", "-v:q", "-clp:NoSummary" };
@@ -220,6 +234,7 @@ sealed class DevCommand
         {
             args.Add(Tool.Property("CustomAfterMicrosoftCommonTargets", Path.Combine(AppContext.BaseDirectory, "Cimworks.Hot.targets")));
             args.Add(Tool.Property("HotDir", hotFolder));
+            args.Add(Tool.Property("CimworksNotes", "true"));
         }
         else if (!string.Equals(m_Paths.Mods, Environment.GetEnvironmentVariable("CSII_LOCALMODSPATH", EnvironmentVariableTarget.User), StringComparison.OrdinalIgnoreCase))
         {
@@ -228,7 +243,14 @@ sealed class DevCommand
             args.Add(Tool.Property("UserDataPath", m_Paths.UserData));
             environment["CSII_USERDATAPATH"] = m_Paths.UserData; // for the UI
         }
-        RunResult result = Tool.Run("dotnet", args, m_Project.Folder, environment);
+        RunResult? result = quick ? m_Quick.Build(hotFolder!) : null;
+        if (result == null)
+        {
+            DateTime started = DateTime.UtcNow;
+            result = Tool.Run("dotnet", args, m_Project.Folder, environment);
+            if (hotFolder != null && result.ExitCode == 0)
+                m_Quick.Learn(hotFolder, started);
+        }
         if (result.ExitCode == 0)
             return true;
         if (hotFolder != null && !Directory.Exists(hotFolder))

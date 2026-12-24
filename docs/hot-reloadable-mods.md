@@ -43,7 +43,9 @@ You need a mod made with the game's modding toolchain (in the game: Options > Mo
 
 - It watches your mod's project and the projects it references, but not the UI folder: the game has
   `--uiDeveloperMode` for that, and there is the [cimworks-ui prototype](../src/cimworks-ui/README.md).
-- **R** builds again and starts your mod over with empty data. **Q** stops; the game goes on.
+- A save that only changes code takes a few tenths of a second to build. The first one takes longer, and so does one that adds
+  a file or changes the project ([why](how-it-works.md#quick-builds)).
+- **R** builds everything again and starts your mod over with empty data. **Q** stops; the game goes on.
 - If the game is already running with the loader, `cimworks dev` joins it and swaps in your latest code right away.
 - `Mods` keeps the build that the game started with, because every new build is compared with it. When the game closes,
   `cimworks dev` builds your mod normally, so the next start has your latest code. **S** starts the game again.
