@@ -218,7 +218,8 @@ So a mod's own logic can be tested this way, and the work is in the stand-ins. W
 **Three steps, each useful without the next:**
 
 1. **Logic.** A test makes entities, updates a system of the mod and checks what came out. Tests are in a project of their own,
-   so the mod still only defines the mod. `cimworks dev` could run them after every save, before the swap.
+   so the mod still only defines the mod. **Built 2026-12-23** as [`cimworks test`](testing.md). Open: `cimworks dev` could run
+   them after every save, before the swap.
 2. **Stand-ins for the game's systems.** A test says what a system gets when it asks the world for one: the real one, or a small
    one with fixed answers, such as a clock or a population. This is where the idea behind Guice fits. Best grown from what real
    mods need, one system at a time.
