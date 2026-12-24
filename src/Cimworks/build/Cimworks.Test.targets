@@ -1,0 +1,58 @@
+<Project>
+	<!--
+		What a build for `cimworks test` does differently. The command passes this file as CustomAfterMicrosoftCommonTargets,
+		so every project in the build imports it and none has to be changed:
+		  CimworksTests    the test project
+		  CimworksResult   a file to write the test DLL and the folder of the game's DLLs to
+	-->
+
+	<!-- In the test project: the projects it references learn who may use their internal members. -->
+	<ItemGroup Condition="'$(MSBuildProjectFullPath)' == '$(CimworksTests)'">
+		<ProjectReference Update="@(ProjectReference)" AdditionalProperties="CimworksFriend=$(AssemblyName)" />
+	</ItemGroup>
+
+	<Target Name="CimworksResult" AfterTargets="Build" Condition="'$(MSBuildProjectFullPath)' == '$(CimworksTests)'">
+		<PropertyGroup>
+			<_CimworksManaged>$(ManagedPath)</_CimworksManaged>
+			<_CimworksManaged Condition="'$(_CimworksManaged)' == ''">$(CSII_MANAGEDPATH)</_CimworksManaged>
+		</PropertyGroup>
+		<WriteLinesToFile File="$(CimworksResult)" Lines="$(TargetPath);$(_CimworksManaged)" Overwrite="true" />
+	</Target>
+
+	<!-- In the mod's project and those it references. -->
+	<Target Name="CimworksInternals" BeforeTargets="CoreCompile" Condition="'$(CimworksFriend)' != ''">
+		<PropertyGroup>
+			<_CimworksInternals>$(IntermediateOutputPath)Cimworks.Internals.cs</_CimworksInternals>
+		</PropertyGroup>
+		<WriteLinesToFile File="$(_CimworksInternals)" Overwrite="true" WriteOnlyWhenDifferent="true"
+			Lines="[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(&quot;$(CimworksFriend)&quot;)]" />
+		<ItemGroup>
+			<Compile Include="$(_CimworksInternals)" />
+		</ItemGroup>
+	</Target>
+
+	<!--
+		The toolchain runs its post processor in every build, changed or not, and has it compile the jobs with Burst for three
+		platforms. That takes most of the time. Tests run without Burst, so none of the platforms is needed, and if the mod
+		is the same as last time, neither is the post processor. It leaves a Library folder where it runs, which would be the
+		mod's folder.
+	-->
+	<Target Name="CimworksReuse" AfterTargets="ModPostProcessorConfig" Condition="'$(NeedBuild)' == 'true'">
+		<GetFileHash Files="@(IntermediateAssembly)">
+			<Output TaskParameter="Hash" PropertyName="_CimworksHash" />
+		</GetFileHash>
+		<PropertyGroup>
+			<ModPostProcessorArgs>cd /d "$(IntermediateOutputPath)" &amp;&amp; $(ModPostProcessorArgs.Replace(' -p Windows', '').Replace(' -p macOS', '').Replace(' -p Linux', ''))</ModPostProcessorArgs>
+			<_CimworksDone>$(IntermediateOutputPath)cimworks\</_CimworksDone>
+			<_CimworksStamp>$(_CimworksHash) $([System.IO.File]::GetLastWriteTime('$(ManagedPath)\Game.dll').Ticks) $(ModPostProcessorArgs)</_CimworksStamp>
+			<_CimworksLastStamp Condition="Exists('$(_CimworksDone)stamp.txt')">$([System.IO.File]::ReadAllText('$(_CimworksDone)stamp.txt').Trim())</_CimworksLastStamp>
+			<NeedBuild Condition="'$(_CimworksStamp)' == '$(_CimworksLastStamp)'">false</NeedBuild>
+		</PropertyGroup>
+		<Copy Condition="'$(NeedBuild)' == 'false'" SourceFiles="$(_CimworksDone)$(TargetName).dll;$(_CimworksDone)$(TargetName).pdb" DestinationFolder="$(OutDir)" />
+	</Target>
+
+	<Target Name="CimworksKeep" AfterTargets="RunModPostProcessor" Condition="'$(NeedBuild)' == 'true'">
+		<Copy SourceFiles="$(TargetPath);$(TargetDir)$(TargetName).pdb" DestinationFolder="$(_CimworksDone)" />
+		<WriteLinesToFile File="$(_CimworksDone)stamp.txt" Lines="$([MSBuild]::Escape('$(_CimworksStamp)'))" Overwrite="true" />
+	</Target>
+</Project>

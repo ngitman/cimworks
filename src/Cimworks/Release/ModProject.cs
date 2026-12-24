@@ -91,7 +91,8 @@ sealed class ModProject
         };
     }
 
-    static IEnumerable<string> Walk(string folder, int depth)
+    /// <summary>The files in a folder, without those that tools make.</summary>
+    public static IEnumerable<string> Walk(string folder, int depth)
     {
         foreach (string file in Directory.EnumerateFiles(folder))
             yield return file;
@@ -119,12 +120,18 @@ sealed class ModProject
         {
             if (!System.IO.File.Exists(project) || !seen.Add(project))
                 continue;
-            foreach (XElement reference in XDocument.Load(project).Descendants().Where(e => e.Name.LocalName == "ProjectReference"))
-                if ((string?)reference.Attribute("Include") is { } include && !include.Contains("$("))
-                    queue.Enqueue(Path.GetFullPath(include, Path.GetDirectoryName(project)!));
+            foreach (string reference in References(project))
+                queue.Enqueue(reference);
         }
         return seen.Select(p => Path.GetDirectoryName(p)!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
+
+    /// <summary>The projects that a project references itself.</summary>
+    public static IEnumerable<string> References(string project) => XDocument.Load(project).Descendants()
+        .Where(e => e.Name.LocalName == "ProjectReference")
+        .Select(e => (string?)e.Attribute("Include"))
+        .Where(include => include != null && !include.Contains("$("))
+        .Select(include => Path.GetFullPath(include!, Path.GetDirectoryName(project)!));
 
     /// <summary>Test projects in the repository (or next to the mod), found by the package every one of them references.</summary>
     public List<string> TestProjects() => Walk(SourceRoot, depth: 4)

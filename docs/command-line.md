@@ -6,7 +6,8 @@
 - [Following your mod's logs](#following-your-mods-logs)
 - [Installing it](#installing-it)
 
-`cimworks release`, which builds and uploads a mod, has [its own page](releasing.md).
+`cimworks release`, which builds and uploads a mod, has [its own page](releasing.md), and so does `cimworks test`, which
+[tests a mod without the game](testing.md).
 
 ## Dev build or store copy
 
