@@ -2,11 +2,41 @@
 
 # The cimworks command
 
+- [Installing it](#installing-it)
+- [Working on a mod](#working-on-a-mod)
 - [Dev build or store copy](#dev-build-or-store-copy)
 - [Following your mod's logs](#following-your-mods-logs)
-- [Installing it](#installing-it)
 
 `cimworks release`, which builds and uploads a mod, has [its own page](releasing.md).
+
+## Installing it
+
+You need the game's modding toolchain (in the game: Options > Modding) and the
+[.NET SDK](https://dotnet.microsoft.com/download) 8 or later. In a terminal that you opened after installing them:
+
+```powershell
+git clone https://github.com/ngitman/cimworks.git
+cd cimworks
+dotnet pack src/Cimworks -o bin
+dotnet tool install --global Cimworks --add-source bin
+```
+
+`cimworks` then works in any folder. `dotnet tool uninstall --global Cimworks` removes it. To update it, remove it that way,
+get the new code, and run the last two commands again.
+
+`cimworks logs` also needs its viewer, which has to be built [before you pack](#following-your-mods-logs).
+
+Without installing it, `dotnet run --project src/Cimworks -- <command>` does the same from the repository's folder.
+
+## Working on a mod
+
+```powershell
+cimworks dev            # in the mod's folder
+cimworks dev C:\path\to\MyMod
+```
+
+Builds the mod, puts the hot reload loader into `Mods`, starts the game through Steam, and then swaps in every change you save.
+[Hot reload for your mod](hot-reloadable-mods.md) has the details.
 
 ## Dev build or store copy
 
@@ -14,10 +44,10 @@ If your mod is published on Paradox Mods and you're subscribed to it, the game w
 the store copy. `cimworks` keeps that straight:
 
 ```powershell
-dotnet run --project src/Cimworks -- mode          # which copy of each local mod the game will load
-dotnet run --project src/Cimworks -- mode store    # move your local builds (and the loader) to a stash: play the store versions
-dotnet run --project src/Cimworks -- mode dev      # move them back
-dotnet run --project src/Cimworks -- launch        # start the game through Steam
+cimworks mode          # which copy of each local mod the game will load
+cimworks mode store    # move your local builds (and the loader) to a stash: play the store versions
+cimworks mode dev      # move them back
+cimworks launch        # start the game through Steam
 ```
 
 ```
@@ -43,7 +73,8 @@ If a local build and its store copy do load together, the loader shows an error 
 - what the hot reloader says about your mod, and any trouble with the reloader itself
 - errors in `Player.log` that name your mod, such as exceptions nobody caught
 
-The viewer is a small Rust program, so build it once first. You need [Rust](https://rustup.rs):
+The viewer is a small Rust program, so build it once, before you [install `cimworks`](#installing-it). You need
+[Rust](https://rustup.rs):
 
 ```powershell
 cargo build --release --manifest-path src/cimworks-logs/Cargo.toml
@@ -52,12 +83,12 @@ cargo build --release --manifest-path src/cimworks-logs/Cargo.toml
 Then start it before the game or while it runs. Ctrl+C stops it.
 
 ```powershell
-dotnet run --project src/Cimworks -- logs          # the only local mod in your Mods folder
-dotnet run --project src/Cimworks -- logs MyMod    # any mod, by the name of its log
+cimworks logs          # the only local mod in your Mods folder
+cimworks logs MyMod    # any mod, by the name of its log
 ```
 
 ```
-20:40:02 [HotReload] Reloaded MyMod.dll as MyMod.hot2 in 168 ms: destroyed 11 system(s), created 11
+20:40:02 [HotReload] Reloaded MyMod as MyMod.hot2 in 168 ms: stopped 11 system(s), 11 running; …
 20:40:05 [MyMod.Mod] WARN No save data, starting fresh
          [SceneFlow] CRITICAL System update error during GameSimulation->WheelSystem: System.Exception: flat tire
       at MyMod.WheelSystem.OnUpdate () [0x00001] in WheelSystem.cs:12
@@ -73,14 +104,3 @@ dotnet run --project src/Cimworks -- logs MyMod    # any mod, by the name of its
 | `--all-errors` | Shows every error in `Player.log` and from the reloader. Use it when something breaks and no error names your mod |
 
 It only reads the logs, and never holds them open, so it doesn't get in the game's way.
-
-## Installing it
-
-To run it as plain `cimworks` from any folder, install it as a .NET tool:
-
-To include `cimworks logs`, build its viewer first, as above.
-
-```powershell
-dotnet pack src/Cimworks -o bin
-dotnet tool install --global Cimworks --add-source bin
-```

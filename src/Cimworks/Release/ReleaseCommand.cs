@@ -237,9 +237,9 @@ sealed class ReleaseCommand
 
         Step("Building (Release)");
         // The toolchain deploys to $(LocalModsPath)\<mod>. Pointing it here leaves the game's Mods folder alone.
-        var args = new List<string> { "build", mod.File, "-c", "Release", "-nologo", $"-p:LocalModsPath={Escape(candidate.ModsFolder)}", $"-p:UserDataPath={Escape(candidate.Folder)}" };
+        var args = new List<string> { "build", mod.File, "-c", "Release", "-nologo", Tool.Property("LocalModsPath", candidate.ModsFolder), Tool.Property("UserDataPath", candidate.Folder) };
         if (!mod.HidesLocalPaths)
-            args.Add($"-p:PathMap={Escape(mod.SourceRoot.TrimEnd('\\', '/').Replace(",", ",,").Replace("=", "=="))}=/_"); // the compiler's own escapes
+            args.Add(Tool.Property("PathMap", mod.SourceRoot.TrimEnd('\\', '/').Replace(",", ",,").Replace("=", "==") + "=/_")); // the compiler's own escapes
         // The toolchain's UI template builds into %CSII_USERDATAPATH%\Mods\<id>.
         var environment = new Dictionary<string, string> { ["CSII_USERDATAPATH"] = candidate.Folder };
         RunResult build = Tool.Run("dotnet", args, mod.Folder, environment, candidate.BuildLog);
@@ -276,9 +276,6 @@ sealed class ReleaseCommand
         Report(problems, warnings);
         candidate.Finish(source, mod.Repo?.Head);
         return candidate;
-
-        // MSBuild reads ; and , as the start of another property.
-        static string Escape(string value) => value.Replace("%", "%25").Replace(";", "%3B").Replace(",", "%2C");
     }
 
     static string Tail(string output)

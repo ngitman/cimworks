@@ -1,30 +1,38 @@
 <Project Sdk="Microsoft.NET.Sdk">
 	<!--
-		An ordinary mod in one DLL, to try reloading it. Copy the first build to Mods\HotReloadToyMod while the game is
-		closed; send later builds to the hot folder with -p:HotDir=<folder>.
-		  -p:Toy=V2          a normal change: new text, one more system
-		  -p:Toy=FAIL        throws while starting; the loader must go back to the version before
-		  -p:Toy=COMPONENT   changes a component; the loader must ask for a restart and change nothing
+		An ordinary mod, made with the game's modding toolchain (Options > Modding). Nothing in it is about hot reload. Run
+		`cimworks dev` in this folder, then change something and save. Or change V1 below:
+		  V2          a normal change: new text, one more system
+		  FAIL        throws while starting; the loader must go back to the version before
+		  COMPONENT   changes a component; the loader must ask for a restart and change nothing
 	-->
 	<PropertyGroup>
-		<OutputType>Library</OutputType>
-		<AssemblyName>HotReloadToyMod</AssemblyName>
-		<RootNamespace>HotReload.ToyMod</RootNamespace>
 		<Toy Condition="'$(Toy)' == ''">V1</Toy>
-		<DefineConstants>$(DefineConstants);$(Toy)</DefineConstants>
-		<OutputPath>bin\$(Toy)</OutputPath>
-		<IntermediateOutputPath>obj\$(Toy)\</IntermediateOutputPath>
-		<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
 	</PropertyGroup>
 
-	<ItemGroup>
-		<Reference Include="Unity.Mathematics"><Private>false</Private></Reference>
-		<Reference Include="Colossal.Mathematics"><Private>false</Private></Reference>
-	</ItemGroup>
+	<PropertyGroup>
+		<AssemblyName>HotReloadToyMod</AssemblyName>
+		<RootNamespace>HotReload.ToyMod</RootNamespace>
+		<Configurations>Debug;Release</Configurations>
+		<DefineConstants>$(DefineConstants);$(Toy)</DefineConstants>
+		<AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+		<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+		<PublishConfigurationPath>Properties\PublishConfiguration.xml</PublishConfigurationPath>
+	</PropertyGroup>
 
-	<!-- The .pdb goes first: the loader reacts to the .dll. -->
-	<Target Name="CopyToHotDir" AfterTargets="Build" Condition="'$(HotDir)' != ''">
-		<Copy SourceFiles="$(TargetDir)$(TargetName).pdb" DestinationFolder="$(HotDir)" />
-		<Copy SourceFiles="$(TargetPath)" DestinationFolder="$(HotDir)" />
-	</Target>
+	<Import Project="$([System.Environment]::GetEnvironmentVariable('CSII_TOOLPATH', 'EnvironmentVariableTarget.User'))\Mod.props" />
+	<Import Project="$([System.Environment]::GetEnvironmentVariable('CSII_TOOLPATH', 'EnvironmentVariableTarget.User'))\Mod.targets" />
+
+	<ItemGroup>
+		<Reference Include="Game"><Private>false</Private></Reference>
+		<Reference Include="Colossal.Core"><Private>false</Private></Reference>
+		<Reference Include="Colossal.Logging"><Private>false</Private></Reference>
+		<Reference Include="Colossal.Mathematics"><Private>false</Private></Reference>
+		<Reference Include="Colossal.UI.Binding"><Private>false</Private></Reference>
+		<Reference Include="UnityEngine.CoreModule"><Private>false</Private></Reference>
+		<Reference Include="Unity.Burst"><Private>false</Private></Reference>
+		<Reference Include="Unity.Collections"><Private>false</Private></Reference>
+		<Reference Include="Unity.Entities"><Private>false</Private></Reference>
+		<Reference Include="Unity.Mathematics"><Private>false</Private></Reference>
+	</ItemGroup>
 </Project>

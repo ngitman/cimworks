@@ -10,6 +10,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Serialization;
+using Colossal.IO.AssetDatabase;
 using Colossal.Mono.Cecil;
 using Colossal.Mono.Cecil.Cil;
 using Colossal.Serialization.Entities;
@@ -18,21 +19,31 @@ using Game;
 using Game.Modding;
 using Game.SceneFlow;
 using Game.Simulation;
+using Game.Tools;
 using Game.UI.InGame;
 using Unity.Entities;
 
 namespace HotReload
 {
     /// <summary>
-    /// Swaps one hot module (a DLL holding IMod + systems + UI systems, but no component types and
-    /// no serialized systems) without restarting the game. Order:
+    /// Swaps new builds in without restarting the game. An ordinary mod, which the game loaded from its Mods folder, is in
+    /// Reloader.WholeMod.cs. Here: separate hot modules (a DLL holding IMod + systems + UI systems, but no component types
+    /// and no serialized systems) that only the loader loads. Order for one:
     /// 1 pause, 2 tear down old systems and bindings, 3 load the renamed assembly,
     /// 4 create the new systems via the module's own IMod.OnLoad, 5 reload the UI page, 6 resume.
     /// </summary>
     internal sealed partial class Reloader
     {
+        /// <summary>What a reload did, for whoever sent the build.</summary>
+        public sealed class Outcome
+        {
+            public bool Worked = true;
+            public readonly List<string> Lines = new List<string>();
+        }
+
         sealed class HotModule
         {
+            /// <summary>Its file name.</summary>
             public string Key;
             public string OriginalName;
             /// <summary>The generation's assembly name, e.g. ElectionAtlas.Hot.hot3.</summary>
@@ -74,9 +85,13 @@ namespace HotReload
 
         readonly UpdateSystem m_UpdateSystem;
         readonly Dictionary<string, HotModule> m_Modules = new Dictionary<string, HotModule>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>What a reference to each of these names means: the newest hot module, or a mod's DLL from startup.</summary>
         readonly Dictionary<string, Assembly> m_LatestByOriginalName = new Dictionary<string, Assembly>(StringComparer.OrdinalIgnoreCase);
         readonly Action<string> m_Notify;
+        readonly EndedBuilds m_Ended = new EndedBuilds();
+        readonly HashSet<string> m_NotDisposed = new HashSet<string>();
         int m_Generation;
+        Outcome m_Outcome = new Outcome();
 
         public Reloader(UpdateSystem updateSystem, Action<string> notify)
         {
@@ -89,94 +104,159 @@ namespace HotReload
 
         World World => m_UpdateSystem.World;
 
-        public void Reload(string path, byte[] image, byte[] symbols)
+        /// <summary>Swaps in a build of a mod that the game has loaded, sent by `cimworks dev`.</summary>
+        /// <param name="files">The mod's own DLL and the others that were built with it.</param>
+        /// <param name="unreadable">Names of files that aren't .NET assemblies.</param>
+        /// <param name="fresh">Don't keep the mod's data.</param>
+        public Outcome ReloadMod(IReadOnlyList<DllFile> files, IReadOnlyCollection<string> unreadable, bool fresh) => WhilePaused(() =>
         {
-            var timer = Stopwatch.StartNew();
-            string file = Path.GetFileName(path);
+            foreach (string file in unreadable)
+                Problem(null, $"Not loading {file}: it isn't a .NET assembly. The running version is unchanged.");
+            Dictionary<string, DllFile> builds = ByName(files);
+            List<DllFile> mods = builds.Values.Where(f => AssetOf(f.Name) != null).ToList();
+            if (mods.Count == 0 && unreadable.Count == 0)
+                Problem(null, $"The game hasn't loaded this mod ({string.Join(", ", builds.Keys)}), so there is nothing to replace. Quit the game, build the mod and start again.");
+            foreach (DllFile file in mods)
+                Guarded(file, () => ReloadWholeMod(file, builds, files.Select(f => f.FileName).ToList(), fresh));
+        });
+
+        /// <summary>Swaps in every build among the files that changed in the hot folder.</summary>
+        /// <param name="files">All DLLs that are there, so that a mod can be put together from several.</param>
+        /// <param name="unreadable">Names of files that aren't .NET assemblies.</param>
+        /// <param name="changed">Names of the files that are new, different or gone.</param>
+        /// <param name="leftovers">
+        /// Names of files from before the game started. Separate hot modules are only ever loaded from the hot folder, but of an
+        /// ordinary mod, the copy that the game has just loaded from Mods is the newer one.
+        /// </param>
+        public Outcome Reload(IReadOnlyList<DllFile> files, IEnumerable<string> unreadable, ICollection<string> changed, ICollection<string> leftovers) => WhilePaused(() =>
+        {
+            foreach (string file in unreadable.Where(changed.Contains))
+                Problem(null, $"Not loading {file}: it isn't a .NET assembly. The running version is unchanged.");
+            Dictionary<string, DllFile> builds = ByName(files);
+            List<DllFile> mods = files.Where(f => AssetOf(f.Name) != null).ToList();
+            var done = new HashSet<string>(mods.Select(f => f.Name), StringComparer.OrdinalIgnoreCase);
+            foreach (DllFile file in mods.Where(f => changed.Contains(f.FileName) && leftovers.Contains(f.FileName)))
+                Mod.Log.InfoFormat("Ignoring {0} in the hot folder: it is from before the game started, which loaded that mod from Mods", file.FileName);
+            foreach (DllFile file in mods)
+                Guarded(file, () => done.UnionWith(ReloadWholeMod(file, builds, changed.Except(leftovers).ToList(), false)));
+            foreach (DllFile file in files.Where(f => changed.Contains(f.FileName) && !done.Contains(f.Name)))
+            {
+                if (IsLoadedLibrary(file.Name))
+                    Mod.Log.InfoFormat("Leaving {0} alone: it belongs to a mod, and that mod's own DLL isn't there with it", file.FileName);
+                else
+                    Guarded(file, () => ReloadModule(file));
+            }
+        });
+
+        static Dictionary<string, DllFile> ByName(IEnumerable<DllFile> files)
+        {
+            var builds = new Dictionary<string, DllFile>(StringComparer.OrdinalIgnoreCase);
+            foreach (DllFile file in files.OrderBy(f => Path.GetFileNameWithoutExtension(f.FileName) == f.Name ? 0 : 1)) // before "MyMod - Copy.dll"
+                if (!builds.ContainsKey(file.Name))
+                    builds.Add(file.Name, file);
+            return builds;
+        }
+
+        Outcome WhilePaused(Action reload)
+        {
+            m_Outcome = new Outcome();
             var simulation = World.GetExistingSystemManaged<SimulationSystem>();
             float speed = simulation != null ? simulation.selectedSpeed : 0f;
             if (simulation != null)
                 simulation.selectedSpeed = 0f; // 1. pause
-            try
-            {
-                // Validate and rename before touching the running module, so a bad build leaves it working.
-                string newName = NextName(path);
-                RenamedModule renamed;
-                string originalName;
-                List<string> problems;
-                try
-                {
-                    renamed = Rename(image, symbols, newName, out originalName, out problems);
-                }
-                catch (Exception e)
-                {
-                    Mod.Loud.ErrorFormat(e, "Not loading {0}: it could not be read as a .NET assembly. The running version is unchanged.", file);
-                    return;
-                }
-                string loadedByGame = PathOfGameLoadedMod(originalName);
-                if (loadedByGame != null)
-                {
-                    ReloadWholeMod(path, image, symbols, originalName, loadedByGame, timer);
-                    return;
-                }
-                if (problems.Count > 0)
-                {
-                    Mod.Loud.ErrorFormat("Not loading {0}: {1}. The running version is unchanged.", file, string.Join("; ", problems));
-                    return;
-                }
-
-                World.EntityManager.CompleteAllTrackedJobs();
-                int bindingsBefore = CountBindings();
-                m_Modules.TryGetValue(path, out HotModule old);
-                UiHandover ui = old != null ? UiHandover.Capture(SnapshotBindings()) : null;
-                int destroyed = old != null ? Teardown(old) : 0; // 2.
-                ui?.OldBuildRemoved(SnapshotBindings());
-                int bindingsAfterTeardown = CountBindings();
-
-                HotModule module = TryLoad(path, originalName, newName, renamed, image, symbols, out Exception failure); // 3. + 4.
-                if (module == null)
-                {
-                    // The new build threw while loading and has been torn down. Bring the last good build back.
-                    string outcome = "Nothing is loaded for it now.";
-                    if (old != null)
-                    {
-                        string backName = NextName(path);
-                        HotModule back = TryLoad(path, old.OriginalName, backName, Rename(old.Image, old.Symbols, backName, out _, out _),
-                            old.Image, old.Symbols, out Exception backFailure);
-                        if (back != null)
-                            outcome = $"Rolled back to the previous build ({old.Name}, now loaded as {backName}).";
-                        else
-                        {
-                            ui = null;
-                            outcome = "The previous build failed to load again too, so nothing is loaded for it now.";
-                            Mod.Log.ErrorFormat(Unwrap(backFailure), "Rolling {0} back to {1} failed", file, old.Name);
-                        }
-                    }
-                    RefreshUi(ui);
-                    Exception cause = Unwrap(failure);
-                    Mod.Log.ErrorFormat(cause, "Hot reload of {0} as {1} failed; bindings {2}", file, newName,
-                        $"{bindingsBefore} -> {bindingsAfterTeardown} -> {CountBindings()}");
-                    Mod.Loud.ErrorFormat("Hot reload of {0} failed: {1}: {2}{3} {4}", file, cause.GetType().Name, cause.Message, SourceOf(cause), outcome);
-                    return;
-                }
-                int created = SystemsOf(module.Assembly).Count;
-
-                string page = RefreshUi(ui); // 5.
-
-                Mod.Log.InfoFormat("Reloaded {0} as {1} in {2} ms: destroyed {3} system(s), created {4}; bindings {5}; {6}",
-                    file, newName, timer.ElapsedMilliseconds, destroyed, created,
-                    $"{bindingsBefore} -> {bindingsAfterTeardown} -> {CountBindings()}", page);
-                m_Notify(old != null ? $"Reloaded {originalName} ({timer.ElapsedMilliseconds} ms)" : $"Loaded {originalName}");
-            }
-            catch (Exception e)
-            {
-                Mod.Loud.ErrorFormat(e, "Hot reload of {0} failed unexpectedly", file);
-            }
+            try { reload(); }
             finally
             {
                 if (simulation != null)
                     simulation.selectedSpeed = speed; // 6. resume
             }
+            return m_Outcome;
+        }
+
+        void Guarded(DllFile file, Action reload)
+        {
+            try { reload(); }
+            catch (Exception e) { Problem(e, $"Hot reload of {file.FileName} failed unexpectedly: {e.Message}"); }
+        }
+
+        /// <summary>Tells the developer right away, in the game and wherever the build came from.</summary>
+        void Problem(Exception e, string text)
+        {
+            if (e != null)
+                Mod.Loud.ErrorFormat(e, "{0}", text);
+            else
+                Mod.Loud.ErrorFormat("{0}", text);
+            m_Outcome.Worked = false;
+            m_Outcome.Lines.Add(text);
+        }
+
+        void Success(string text)
+        {
+            m_Notify(text);
+            m_Outcome.Lines.Insert(0, text);
+        }
+
+        void ReloadModule(DllFile dll)
+        {
+            var timer = Stopwatch.StartNew();
+            string path = dll.FileName, file = dll.FileName;
+            (byte[] image, byte[] symbols) = (dll.Image, dll.Symbols);
+            // Validate and rename before touching the running module, so a bad build leaves it working.
+            string newName = NextName(path);
+            RenamedModule renamed = Rename(image, symbols, newName, out string originalName, out List<string> problems);
+            if (problems.Count > 0)
+            {
+                Problem(null, $"Not loading {file}: {string.Join("; ", problems)}. The running version is unchanged.");
+                return;
+            }
+
+            World.EntityManager.CompleteAllTrackedJobs();
+            int bindingsBefore = CountBindings();
+            m_Modules.TryGetValue(path, out HotModule old);
+            UiHandover ui = old != null ? UiHandover.Capture(SnapshotBindings()) : null;
+            Type tool = old != null ? PutToolAway(type => type.Assembly == old.Assembly) : null;
+            int destroyed = old != null ? Teardown(old) : 0; // 2.
+            ui?.OldBuildRemoved(SnapshotBindings());
+            int bindingsAfterTeardown = CountBindings();
+
+            HotModule module = TryLoad(path, originalName, newName, renamed, image, symbols, out Exception failure); // 3. + 4.
+            if (module == null)
+            {
+                // The new build threw while loading and has been torn down. Bring the last good build back.
+                string outcome = "Nothing is loaded for it now.";
+                if (old != null)
+                {
+                    string backName = NextName(path);
+                    HotModule back = TryLoad(path, old.OriginalName, backName, Rename(old.Image, old.Symbols, backName, out _, out _),
+                        old.Image, old.Symbols, out Exception backFailure);
+                    if (back != null)
+                    {
+                        outcome = $"Rolled back to the previous build ({old.Name}, now loaded as {backName}).";
+                        TakeTool(tool, type => back.Assembly.GetType(type.FullName));
+                    }
+                    else
+                    {
+                        ui = null;
+                        outcome = "The previous build failed to load again too, so nothing is loaded for it now.";
+                        Mod.Log.ErrorFormat(Unwrap(backFailure), "Rolling {0} back to {1} failed", file, old.Name);
+                    }
+                }
+                RefreshUi(ui);
+                Exception cause = Unwrap(failure);
+                Mod.Log.ErrorFormat(cause, "Hot reload of {0} as {1} failed; bindings {2}", file, newName,
+                    $"{bindingsBefore} -> {bindingsAfterTeardown} -> {CountBindings()}");
+                Problem(null, $"Hot reload of {file} failed: {cause.GetType().Name}: {cause.Message}{SourceOf(cause)} {outcome}");
+                return;
+            }
+            int created = SystemsOf(module.Assembly).Count;
+            TakeTool(tool, type => module.Assembly.GetType(type.FullName));
+
+            string page = RefreshUi(ui); // 5.
+
+            Mod.Log.InfoFormat("Reloaded {0} as {1} in {2} ms: destroyed {3} system(s), created {4}; bindings {5}; {6}",
+                file, newName, timer.ElapsedMilliseconds, destroyed, created,
+                $"{bindingsBefore} -> {bindingsAfterTeardown} -> {CountBindings()}", page);
+            Success(old != null ? $"Reloaded {originalName} ({timer.ElapsedMilliseconds} ms)" : $"Loaded {originalName}");
         }
 
         /// <summary>
@@ -216,19 +296,20 @@ namespace HotReload
             }
         }
 
-        /// <summary>Where the game itself loaded an assembly of this name from, if it did.</summary>
-        static string PathOfGameLoadedMod(string assemblyName)
+        /// <summary>The mod of this name, if the game itself loaded it at startup. Its list also has the other DLLs that mods bring along.</summary>
+        static ExecutableAsset AssetOf(string assemblyName)
         {
             var manager = GameManager.instance?.modManager;
             if (manager == null)
                 return null;
             foreach (var mod in manager)
-            {
-                if (mod.isLoaded && mod.asset != null && string.Equals(mod.asset.name, assemblyName, StringComparison.OrdinalIgnoreCase))
-                    return mod.asset.path ?? "(unknown path)";
-            }
+                if (mod.isLoaded && mod.asset != null && mod.asset.isMod && string.Equals(mod.asset.name, assemblyName, StringComparison.OrdinalIgnoreCase))
+                    return mod.asset;
             return null;
         }
+
+        static bool IsLoadedLibrary(string assemblyName) =>
+            AppDomain.CurrentDomain.GetAssemblies().Any(a => string.Equals(a.GetName().Name, assemblyName, StringComparison.OrdinalIgnoreCase));
 
         string NextName(string path) => $"{Path.GetFileNameWithoutExtension(path)}.hot{++m_Generation}";
 
@@ -243,6 +324,7 @@ namespace HotReload
 
         static Exception Unwrap(Exception e) => e is TargetInvocationException t && t.InnerException != null ? t.InnerException : e;
 
+        /// <summary>A DLL was taken out of the hot folder.</summary>
         public void Unload(string path)
         {
             if (UnloadWholeMod(path) || !m_Modules.TryGetValue(path, out HotModule module))
@@ -271,7 +353,7 @@ namespace HotReload
             var module = new HotModule { Key = path, OriginalName = originalName, Assembly = assembly };
             m_Modules[path] = module; // tracked before OnLoad, so a throw there is still torn down next time
 
-            foreach (Type type in LoadableTypes(assembly))
+            foreach (Type type in BuildTypes.In(assembly))
             {
                 if (!type.IsClass || type.IsAbstract || !typeof(IMod).IsAssignableFrom(type))
                     continue;
@@ -310,27 +392,59 @@ namespace HotReload
                 return 0;
             }
 
-            int sections = InfoPanel.RemoveSectionsOf(world.GetExistingSystemManaged<SelectedInfoUISystem>(), module.Assembly);
-            if (sections > 0)
-                Mod.Log.InfoFormat("Took {0} section(s) of {1} out of the info panel", sections, module.Assembly.GetName().Name);
-
             // Every system whose type comes from this module's assembly, including ones created lazily.
             List<ComponentSystemBase> doomed = SystemsOf(module.Assembly);
             Destroy(doomed);
-            RemoveGameEvents(module.Assembly, type => true);
+            CleanUp(module.Name ?? module.OriginalName, new LeftBehind(type => type.Assembly == module.Assembly, _ => false), LeftBehind.Places(world));
             m_Modules.Remove(module.Key);
+            m_Ended.Add(new[] { module.Assembly }, type => m_Modules.TryGetValue(module.Key, out HotModule now) ? now.Assembly.GetType(type.FullName) : null);
             return doomed.Count;
         }
 
-        void RemoveGameEvents(Assembly assembly, Func<Type, bool> includes)
+        static void CleanUp(string name, LeftBehind left, IEnumerable<object> places)
         {
-            int left = GameEvents.RemoveSubscriptionsOf(World, type => type.Assembly == assembly && includes(type));
-            if (left > 0)
-                Mod.Log.WarnFormat("Removed {0} subscription(s) to game events that {1} left behind", left, assembly.GetName().Name);
+            left.RemoveFrom(places);
+            left.RemoveUpdaters();
+            if (left.Removed.Count > 0)
+                Mod.Log.InfoFormat("Took out of the game what {0} had left there:\n  {1}", name, string.Join("\n  ", left.Removed.Distinct()));
+            Report(left.Problems, "Taking something of {0} out of the game threw", name);
+        }
+
+        static void Report(List<Exception> problems, string format, string name)
+        {
+            foreach (Exception e in problems.Take(5))
+                Mod.Log.ErrorFormat(Unwrap(e), format, name);
+        }
+
+        /// <summary>
+        /// The game calls the selected tool every frame, so one that is about to go away is put away first, as if the player had
+        /// switched to another. Returns its class, to select its successor.
+        /// </summary>
+        Type PutToolAway(Func<Type, bool> wentAway)
+        {
+            Type selected = World.GetExistingSystemManaged<ToolSystem>()?.activeTool?.GetType();
+            if (selected == null || !wentAway(selected))
+                return null;
+            Select(World.GetExistingSystemManaged<DefaultToolSystem>());
+            return selected;
+        }
+
+        void TakeTool(Type tool, Func<Type, Type> now)
+        {
+            if (tool != null && now(tool) is Type successor && World.GetExistingSystemManaged(successor) is ToolBaseSystem started)
+                Select(started);
+        }
+
+        void Select(ToolBaseSystem tool)
+        {
+            try { World.GetExistingSystemManaged<ToolSystem>().activeTool = tool; }
+            catch (Exception e) { Mod.Log.ErrorFormat(e, "Something that listens to the selected tool threw"); }
         }
 
         void Destroy(List<ComponentSystemBase> doomed)
         {
+            if (doomed.Count == 0)
+                return;
             Unschedule(new HashSet<ComponentSystemBase>(doomed));
 
             // Reverse creation order. UISystemBase.OnDestroy removes its bindings from the registry
@@ -340,6 +454,12 @@ namespace HotReload
             {
                 try { World.DestroySystemManaged(doomed[i]); }
                 catch (Exception e) { Mod.Log.ErrorFormat(e, "Destroying {0} threw", doomed[i].GetType().FullName); }
+                foreach (string field in NativeMemory.LeftIn(doomed[i]).Where(m_NotDisposed.Add))
+                {
+                    string note = $"{field} still has native memory after OnDestroy, which isn't collected. If the system made it, call Dispose there, or every reload leaves it behind";
+                    Mod.Log.Warn(note);
+                    m_Outcome.Lines.Add(note);
+                }
             }
         }
 
@@ -404,7 +524,10 @@ namespace HotReload
                 }
             }
             if (reason == null)
-                return "UI page kept";
+            {
+                int forgotten = UiHandlers.ForgetRemoved(GameManager.instance.userInterface.view.View);
+                return forgotten >= 0 ? $"UI page kept, {forgotten} old handler(s) let go" : "UI page kept, with its old handlers: the UI library changed";
+            }
             ReloadUi();
             return $"UI page reloaded ({reason})";
         }
@@ -520,15 +643,8 @@ namespace HotReload
             }
         }
 
-        static IEnumerable<Type> LoadableTypes(Assembly assembly)
-        {
-            try { return assembly.GetTypes(); }
-            catch (ReflectionTypeLoadException e) { return e.Types.Where(t => t != null); }
-        }
-
         Assembly ResolveHotReference(object sender, ResolveEventArgs args)
         {
-            // A hot module referencing another hot module by its original name gets the newest generation.
             string name = new AssemblyName(args.Name).Name;
             return m_LatestByOriginalName.TryGetValue(name, out Assembly latest) ? latest : null;
         }

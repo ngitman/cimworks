@@ -1,6 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-	<PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
-	<ItemGroup>
-		<Compile Include="../../../src/HotReload.Loader/GameEvents.cs" Link="GameEvents.cs" />
-	</ItemGroup>
-</Project>

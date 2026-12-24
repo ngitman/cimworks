@@ -4,58 +4,59 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using Game;
+using Game.SceneFlow;
 using UnityEngine;
 
 namespace HotReload
 {
-    /// <summary>
-    /// Polls the hot-module folder (outside the game's Mods folder) and reloads a DLL once it has
-    /// stopped changing. Polling is used instead of FileSystemWatcher because the game's own
-    /// UILiveReload also polls (BufferedFileSystemWatcher with a PollingMode), which suggests the
-    /// event-based watcher is unreliable under the game's Mono.
-    /// </summary>
+    /// <summary>Looks for new builds four times a second and hands them to the Reloader, between two frames of the game.</summary>
     public sealed class ReloadDriver : MonoBehaviour
     {
-        const float kPollSeconds = 0.5f;
-        const double kSettleSeconds = 1.0;
-
-        readonly Dictionary<string, (DateTime, long)> m_Stamps = new Dictionary<string, (DateTime, long)>(StringComparer.OrdinalIgnoreCase);
-        readonly Dictionary<string, DateTime> m_Pending = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        const float kPollSeconds = 0.25f;
 
         Reloader m_Reloader;
-        string m_Dir;
+        BuildInbox m_Inbox;
+        HotFolder m_Folder;
         float m_Timer;
         bool m_CheckedDuplicates;
 
         public void Init(UpdateSystem updateSystem)
         {
-            m_Dir = Environment.GetEnvironmentVariable("CS2_HOTRELOAD_DIR");
-            if (string.IsNullOrEmpty(m_Dir))
-                m_Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cs2dev", "hot");
-            m_Dir = Path.GetFullPath(m_Dir);
+            string standard = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "cs2dev", "hot");
+            string folder = Environment.GetEnvironmentVariable("CS2_HOTRELOAD_DIR");
+            folder = Path.GetFullPath(string.IsNullOrEmpty(folder) ? standard : folder);
+            m_Reloader = new Reloader(updateSystem, gameObject.AddComponent<ReloadNotice>().Show);
+            try
+            {
+                m_Inbox = new BuildInbox(standard, Process.GetCurrentProcess().Id);
+                Mod.Log.InfoFormat("Ready for builds from `cimworks dev` in {0}", m_Inbox.Folder);
+            }
+            catch (Exception e) { Mod.Loud.ErrorFormat(e, "`cimworks dev` won't work: its folder in {0} can't be made", standard); }
 
             // The game's 'User' asset database covers its whole user-data folder (not just Mods), and loads any
             // mod DLL it finds there at startup. A hot folder inside it would load every module twice.
             string userData = Path.GetFullPath(Application.persistentDataPath).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
-            if ((m_Dir.TrimEnd('\\', '/') + Path.DirectorySeparatorChar).StartsWith(userData, StringComparison.OrdinalIgnoreCase))
+            if ((folder.TrimEnd('\\', '/') + Path.DirectorySeparatorChar).StartsWith(userData, StringComparison.OrdinalIgnoreCase))
             {
-                Mod.Loud.ErrorFormat("Hot reload is off: the hot folder {0} is inside the game's user-data folder, so the game itself "
-                    + "would load its DLLs at startup. Point CS2_HOTRELOAD_DIR somewhere else (the default is %LOCALAPPDATA%\\cs2dev\\hot).", m_Dir);
+                Mod.Loud.ErrorFormat("Not watching {0}: it is inside the game's user-data folder, so the game itself would load its DLLs at "
+                    + "startup. Point CS2_HOTRELOAD_DIR somewhere else (the default is %LOCALAPPDATA%\\cs2dev\\hot).", folder);
                 return;
             }
-            Directory.CreateDirectory(m_Dir);
-            m_Reloader = new Reloader(updateSystem, gameObject.AddComponent<ReloadNotice>().Show);
-            Mod.Log.InfoFormat("Watching {0} for hot modules", m_Dir);
+            Directory.CreateDirectory(folder);
+            m_Folder = new HotFolder(folder);
+            m_Folder.Look(DateTime.UtcNow); // what is there already is from before the game started
+            Mod.Log.InfoFormat("Also watching {0} for DLLs that are copied there", folder);
         }
 
         void Update()
         {
             if (!m_CheckedDuplicates)
             {
-                // First frame after OnLoad: every mod has loaded by now. Runs even when hot reload is off.
+                // First frame after OnLoad: every mod has loaded by now.
                 m_CheckedDuplicates = true;
                 DuplicateModCheck.Run();
             }
@@ -63,51 +64,37 @@ namespace HotReload
                 return;
             m_Reloader.Tick();
             m_Timer += Time.unscaledDeltaTime;
-            if (m_Timer < kPollSeconds)
+            // While a city is loading or the game quits, its systems are in between, so a new build waits until that is over.
+            if (m_Timer < kPollSeconds || GameManager.instance?.state != GameManager.State.WorldReady)
                 return;
             m_Timer = 0f;
-
-            DateTime now = DateTime.UtcNow;
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string path in Directory.GetFiles(m_Dir, "*.dll"))
+            try
             {
-                seen.Add(path);
-                var info = new FileInfo(path);
-                var stamp = (info.LastWriteTimeUtc, info.Length);
-                if (!m_Stamps.TryGetValue(path, out var old) || old != stamp)
-                {
-                    m_Stamps[path] = stamp;
-                    m_Pending[path] = now;
-                }
+                TakeFromInbox();
+                if (m_Folder != null)
+                    TakeFromFolder(DateTime.UtcNow);
             }
-
-            foreach (string gone in m_Stamps.Keys.Where(k => !seen.Contains(k)).ToList())
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
             {
-                m_Stamps.Remove(gone);
-                m_Pending.Remove(gone);
+                Mod.Log.WarnFormat("Looking for new builds failed, trying again: {0}", e.Message);
+            }
+        }
+
+        void TakeFromInbox()
+        {
+            if (m_Inbox == null || !m_Inbox.TryTake(out string id, out List<DllFile> files, out List<string> unreadable, out bool fresh))
+                return;
+            Reloader.Outcome outcome = m_Reloader.ReloadMod(files, unreadable, fresh);
+            m_Inbox.Answer(id, outcome.Worked, outcome.Lines);
+        }
+
+        void TakeFromFolder(DateTime now)
+        {
+            foreach (string gone in m_Folder.Look(now))
                 m_Reloader.Unload(gone);
-            }
-
-            foreach (var entry in m_Pending.ToList())
-            {
-                if ((now - entry.Value).TotalSeconds < kSettleSeconds)
-                    continue;
-                byte[] image;
-                byte[] symbols;
-                try
-                {
-                    image = File.ReadAllBytes(entry.Key);
-                    string pdb = Path.ChangeExtension(entry.Key, ".pdb");
-                    symbols = File.Exists(pdb) ? File.ReadAllBytes(pdb) : null;
-                }
-                catch (IOException)
-                {
-                    m_Pending[entry.Key] = now; // still being written; try again next poll
-                    continue;
-                }
-                m_Pending.Remove(entry.Key);
-                m_Reloader.Reload(entry.Key, image, symbols);
-            }
+            if (!m_Folder.TryRead(now, out List<DllFile> files, out List<string> unreadable, out HashSet<string> changed))
+                return;
+            m_Reloader.Reload(files, unreadable, changed, m_Folder.Leftovers);
         }
 
         /// <summary>
@@ -122,6 +109,7 @@ namespace HotReload
             try { m_Reloader.UnloadAll(); }
             catch (Exception e) { Mod.Log.ErrorFormat(e, "Unloading hot modules at shutdown failed"); }
             m_Reloader = null;
+            m_Inbox?.Dispose();
         }
 
         void OnDestroy()

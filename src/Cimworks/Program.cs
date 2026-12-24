@@ -3,6 +3,7 @@
 // With the additional permission in LICENSE-EXCEPTION.md (combining with Cities: Skylines II and its libraries).
 
 using Cimworks;
+using Cimworks.Dev;
 using Cimworks.Release;
 
 // cimworks: dev tools for Cities: Skylines II modders.
@@ -25,6 +26,8 @@ string[] commandArgs = rest.Skip(1).ToArray();
 
 switch (command)
 {
+    case "dev":
+        return DevCommand.Run(commandArgs, paths);
     case "mode":
         return ModeCommand.Run(commandArgs, paths);
     case "launch":
@@ -49,6 +52,8 @@ switch (command)
     default:
         Console.WriteLine($"""
             cimworks: dev tools for Cities: Skylines II modders
+
+            {DevCommand.Help}
 
               cimworks mode               which copy of each local mod the game will load
               cimworks mode dev [mod...]  move stashed local builds back into Mods (all if none named)

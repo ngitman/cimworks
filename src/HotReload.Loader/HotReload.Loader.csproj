@@ -4,6 +4,7 @@
 		<OutputType>Library</OutputType>
 		<AssemblyName>HotReload.Loader</AssemblyName>
 		<RootNamespace>HotReload</RootNamespace>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 	</PropertyGroup>
 	<ItemGroup>
 		<!-- Ships with the game; used at runtime to give each reloaded assembly a unique name. -->
@@ -14,5 +15,7 @@
 		<Reference Include="UnityEngine.TextRenderingModule"><Private>false</Private></Reference>
 		<!-- ExecutableAsset.isLocal: tells a Mods-folder build from a Paradox Mods copy. -->
 		<Reference Include="Colossal.IO.AssetDatabase"><Private>false</Private></Reference>
+		<!-- Leftovers goes through its events. -->
+		<Reference Include="Colossal.Localization"><Private>false</Private></Reference>
 	</ItemGroup>
 </Project>

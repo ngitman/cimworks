@@ -17,6 +17,9 @@ sealed record RunResult(int ExitCode, string Output, string Out);
 /// <summary>Runs other programs: dotnet, npm, git and the game's ModPublisher.</summary>
 static class Tool
 {
+    /// <summary>A property for the command line of dotnet build. MSBuild reads ; and , as the start of another one.</summary>
+    public static string Property(string name, string value) => $"-p:{name}={value.Replace("%", "%25").Replace(";", "%3B").Replace(",", "%2C")}";
+
     /// <param name="log">Also append everything to this file.</param>
     /// <param name="echo">Also show everything as it arrives.</param>
     public static RunResult Run(string exe, IEnumerable<string> args, string workingDirectory,

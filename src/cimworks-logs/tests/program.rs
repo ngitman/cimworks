@@ -69,7 +69,7 @@ const MOD_LOG: &str = "\
 
 const RELOADER_LOG: &str = "\
 [2026-12-14 09:59:00,000] [INFO]  Watching C:\\hot for hot modules
-[2026-12-14 10:00:07,000] [INFO]  Reloaded MyMod.dll as MyMod.hot2 in 168 ms
+[2026-12-14 10:00:07,000] [INFO]  Reloaded MyMod as MyMod.hot2 in 168 ms
 [2026-12-14 10:00:08,000] [ERROR]  Hot reload of Other.dll as Other.hot2 failed
 Exception: not ours
 [2026-12-14 10:00:08,500] [WARN]  Duplicate mod check failed
@@ -115,7 +115,7 @@ fn shows_what_concerns_the_mod_in_order() {
 23:59:58 [MyMod.Mod] MyMod loading
 -- 2026-12-14
 10:00:05 [MyMod.Mod] WARN No save data
-10:00:07 [HotReload] Reloaded MyMod.dll as MyMod.hot2 in 168 ms
+10:00:07 [HotReload] Reloaded MyMod as MyMod.hot2 in 168 ms
 10:00:08 [HotReload] WARN Duplicate mod check failed
 10:00:09 [MyMod.Mod] MyMod ready
 -- Errors in Player.log, which doesn't say when
@@ -128,13 +128,22 @@ fn shows_what_concerns_the_mod_in_order() {
     assert!(output.status.success());
 
     let last = text(&data.run(&["mymod", "--once", "--lines", "1"]).stdout);
-    assert!(last.contains("MyMod ready") && !last.contains("Reloaded MyMod.dll"));
+    assert!(last.contains("MyMod ready") && !last.contains("Reloaded MyMod"));
     assert!(last.contains("NullReferenceException") && last.contains("1 more time"));
     assert!(data.run(&["--once", "--lines", "0"]).stdout.is_empty());
 
     let all = text(&data.run(&["--once", "--all-errors"]).stdout);
     assert!(all.contains("someone else's") && all.contains("Exception: not ours"));
     assert!(!all.contains("already in the mod's own log"));
+
+    fs::create_dir_all(data.0.join("Mods/OtherMod")).unwrap();
+    data.write("Logs/OtherMod.log", MOD_LOG);
+    data.add(
+        "Logs/HotReload.log",
+        "[2026-12-14 10:00:10,000] [ERROR]  OtherMod needs a game restart: Marker.More is new\n",
+    );
+    let shown = |name| text(&data.run(&[name, "--once"]).stdout).contains("Marker.More");
+    assert!(!shown("MyMod") && shown("OtherMod"));
 }
 
 #[test]

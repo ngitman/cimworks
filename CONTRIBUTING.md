@@ -8,25 +8,30 @@ Look through [Troubleshooting](docs/troubleshooting.md) first, then [open an iss
 
 ## Making a change
 
-1. Build the projects. They need the game installed, except `cimworks`:
+1. Build the projects. They need the game and its modding toolchain; without them, only `cimworks` itself builds, and has no
+   loader to install:
 
    ```powershell
    dotnet build src/HotReload.Loader/HotReload.Loader.csproj
-   dotnet build samples/HotReload.ToyMod
    dotnet build samples/HotReload.ToyModule
    dotnet build src/Cimworks
    ```
+
+   `samples/HotReload.ToyMod` is an ordinary mod: building it also puts it into the game's `Mods` folder.
 
    The UI tool and the log viewer are written in Rust: `cargo test --manifest-path src/cimworks-ui/Cargo.toml`, and the
    same with `src/cimworks-logs`.
 
 2. If you changed the loader, run `tests/one-dll/run.sh` in Git Bash. It runs on the game's own Mono runtime without
-   starting the game, and needs `CSII_MANAGEDPATH`. Every line with `PASS` or `RESTART` is as it should be.
-3. If you changed `cimworks release`, run `dotnet run --project tests/release`. It needs Git but not the game, and can't
+   starting the game, and needs the modding toolchain. Every line with `PASS` or `RESTART` is as it should be.
+3. If you changed `cimworks dev`, run `tests/dev/run.sh` in Git Bash, with the game closed. It uses a stand-in for the game and
+   a temporary folder.
+4. If you changed `cimworks release`, run `dotnet run --project tests/release`. It needs Git but not the game, and can't
    upload anything.
-4. Then try it in the game with the sample mod, as in the [quick start](README.md#quick-start). `HotReload.ToyModule` tests
-   a separate hot module in the same way.
-5. Open a pull request that says what changed, why, and which game version you tested.
+5. Then try it in the game with the sample mod, as in the [quick start](README.md#quick-start). In the mod's folder,
+   `dotnet run --project ../../src/Cimworks -- dev` runs your version of the command. `HotReload.ToyModule` tests a separate
+   hot module: build it with `-p:HotDir="$env:LOCALAPPDATA\cs2dev\hot"`.
+6. Open a pull request that says what changed, why, and which game version you tested.
 
 Please never commit the game's DLLs or other files from the game: the projects reference them from your own install.
 
@@ -34,10 +39,10 @@ Please never commit the game's DLLs or other files from the game: the projects r
 
 Next up, roughly in order:
 
-- reloading a mod's other DLLs, not just its main one
-- several hot DLLs that reference each other
+- trying `cimworks dev` in the game with a full-size mod once more
+- [testing a mod without opening the game](docs/plan.md#test-mods-without-opening-the-game-first-probe-2026-12-22)
 - settings and localization re-registration
 - removing Harmony patches on reload
-- growing the `cimworks` command: smoke tests and a new-mod template, then GitHub releases and UI-only mods for `cimworks release`
+- GitHub releases and UI-only mods for `cimworks release`
 
 Details and status: [docs/plan.md](docs/plan.md).

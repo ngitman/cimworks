@@ -4,17 +4,26 @@
 
 | You see | Do this |
 |---|---|
-| No `HotReload.log`, or no `Watching …` line | Check the loader is in `Mods\HotReloadLoader` and that you started the game through Steam. |
-| `Hot reload is off: the hot folder … is inside the game's user-data folder` | Point `CS2_HOTRELOAD_DIR` outside it, or unset it to use the default. |
+| `cimworks dev` keeps waiting for the game | The Paradox launcher or a question from Steam is open. Go on there. |
+| `The running game doesn't have the loader, or an older one` | Quit the game and run `cimworks dev` again. It puts the loader into `Mods`. |
+| `This copy of cimworks was built without the loader` | Install the game's modding toolchain (Options > Modding), open a new terminal, and [install `cimworks`](command-line.md#installing-it) again. |
+| No `HotReload.log`, or no `Ready for builds` line in it | Check the loader is in `Mods\HotReloadLoader` and that you started the game through Steam. |
+| `Not watching …: it is inside the game's user-data folder` | Point `CS2_HOTRELOAD_DIR` outside it, or unset it to use the default. `cimworks dev` works either way. |
 | `X needs a game restart: …` | The message names the change that can't be swapped in. The old version keeps running. [What needs a restart](hot-reloadable-mods.md#what-reloads-and-what-doesnt). |
-| `Not reloading X: … was replaced while the game was running` | The copy in `Mods` is no longer the one the game started with, so the loader can't compare. Restart, and send new builds to the hot folder only. |
+| `Not reloading X: … was replaced while the game was running` | The copy in `Mods` is no longer the one the game started with, so the loader can't compare. Restart, and don't build the mod normally while the game runs. |
+| `The game hasn't loaded this mod` | It wasn't in `Mods` when the game started. Quit the game and run `cimworks dev` again. |
 | `Not reloading X: … calls UpdateAt<…> with a phase that isn't a constant` | Write the `SystemUpdatePhase` directly in `OnLoad`. |
-| An old version of your mod runs after a restart | A build is still in the hot folder, and replaces the one in `Mods` at startup. Delete it. |
-| Your data is gone after a reload | Put `[KeepOnReload]` on the system that holds it. [How](hot-reloadable-mods.md#keep-data-across-a-reload). |
+| An old version of your mod runs after a restart | The game loads the copy in `Mods`, which reloads don't change. `cimworks dev` builds it again when the game closes; if you had stopped it before, build the mod normally. |
+| `MySystem starts over: m_Grid can't be carried, …` | The system had made something for itself, such as native memory, that isn't there after `OnCreate`. None of its data is kept then, because a "ready" flag would be wrong. Make it in `OnCreate`. |
+| `MySystem.m_Cache starts over: …` | This one value can't be kept, for the reason given, such as a callback in it that runs old code. If that's fine, mark the field with `[NonSerialized]`. |
+| `MySystem.m_Grid still has native memory after OnDestroy` | The garbage collector doesn't free native memory. If the system made it, call `Dispose` on it in `OnDestroy`. If another system made it and still uses it, all is well. |
+| Other data is gone after a reload | See [what starts over](hot-reloadable-mods.md#your-data). |
+| A changed value has no effect, or something is in a list twice | [A kept value gets in the way](hot-reloadable-mods.md#when-a-kept-value-gets-in-the-way). R in `cimworks dev` starts over. |
 | `X is loaded twice: a local build from the Mods folder and the Paradox Mods copy` | Switch to a playset with the store copy disabled, or run `cimworks mode store`. Restart. |
 | `Game.UpdateSystem's private layout changed` | A game update changed what the loader relies on. Check for a newer version of this repo, or open an issue. |
-| Nothing happens after a build | The loader waits for the file to stop changing (about a second). Check the DLL actually landed in the hot folder. |
-| An error in a reloaded build has no line numbers | Copy the `.pdb` to the hot folder too, before or together with the DLL, and build with `<DebugType>portable</DebugType>`. `HotReload.log` has a `No line numbers for X` line if the `.pdb` was there but didn't fit. |
+| `The build didn't get to the game: …` | Something else had the build's files open, such as a virus scanner. Save again. |
+| Nothing happens after copying a build to the hot folder | The loader waits until the folder has been quiet for about a second. Check the DLL actually landed there. |
+| An error in a reloaded build has no line numbers | Build with `<DebugType>portable</DebugType>`, and if you copy builds yourself, copy the `.pdb` too. `HotReload.log` has a `No line numbers for X` line if the `.pdb` was there but didn't fit. |
 | `'options.inputHintsType.update' was not called before getValueUnsafe!` in `UI.log` | Harmless: the game's old UI page complaining while a new one loads. See [Keeping the UI page](how-it-works.md#keeping-the-ui-page). |
 
 Still stuck? [Open an issue](https://github.com/ngitman/cimworks/issues) with your game version and `HotReload.log`. Check the log for anything private first, such as your Windows user name in file paths.
@@ -23,7 +32,8 @@ Still stuck? [Open an issue](https://github.com/ngitman/cimworks/issues) with yo
 
 | What | Where | Override |
 |---|---|---|
-| Hot folder (watched by the loader) | `%LOCALAPPDATA%\cs2dev\hot` | `CS2_HOTRELOAD_DIR` |
+| Builds from `cimworks dev`, for one run of the game | `%LOCALAPPDATA%\cs2dev\hot\run-…` | |
+| Hot folder, for DLLs that you copy yourself | `%LOCALAPPDATA%\cs2dev\hot` | `CS2_HOTRELOAD_DIR` |
 | `cimworks` stash | `%LOCALAPPDATA%\cs2dev\stash` | `--stash` or `CS2DEV_STASH` |
 | Game user data (Mods, Logs, saves) | `%USERPROFILE%\AppData\LocalLow\Colossal Order\Cities Skylines II` | `--user-data` or `CSII_USERDATAPATH` |
 | Game DLLs used for building | `…\Cities Skylines II\Cities2_Data\Managed` | `CSII_MANAGEDPATH` |

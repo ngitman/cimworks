@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<!-- The other DLL of the case mod: plain classes, like a mod's model library. -->
+	<PropertyGroup>
+		<OutputType>Library</OutputType>
+		<Case Condition="'$(Case)' == ''">V1</Case>
+		<DefineConstants>$(DefineConstants);$(Case)</DefineConstants>
+		<OutputPath>bin\$(Case)</OutputPath>
+		<IntermediateOutputPath>obj\$(Case)\</IntermediateOutputPath>
+	</PropertyGroup>
+</Project>

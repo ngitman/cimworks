@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup><OutputType>Exe</OutputType><AllowUnsafeBlocks>true</AllowUnsafeBlocks><NoWarn>CS0649</NoWarn></PropertyGroup>
+	<ItemGroup>
+		<Compile Include="../../../src/HotReload.Loader/LeftBehind.cs;../../../src/HotReload.Loader/UiHandlers.cs;../../../src/HotReload.Loader/NativeMemory.cs" />
+		<Compile Include="../../../src/HotReload.Loader/DataCopier.cs;../../../src/HotReload.Loader/BuildTypes.cs;../../../src/HotReload.Loader/Snapshot.cs" />
+		<Reference Include="cohtml.Net"><Private>false</Private></Reference>
+		<Reference Include="Colossal.Localization"><Private>false</Private></Reference>
+		<Reference Include="Unity.InputSystem"><Private>false</Private></Reference>
+	</ItemGroup>
+</Project>

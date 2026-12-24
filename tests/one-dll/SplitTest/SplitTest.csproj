@@ -1,7 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
-	<PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+	<PropertyGroup><OutputType>Exe</OutputType><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup>
 	<ItemGroup>
-		<Compile Include="../../../src/HotReload.Loader/ModSplitter.cs" Link="ModSplitter.cs" />
+		<Compile Include="../../../src/HotReload.Loader/ModSplitter*.cs;../../../src/HotReload.Loader/ModDlls.cs;../../../src/HotReload.Loader/BuildTypes.cs" />
+		<Compile Include="../../../src/HotReload.Loader/StateCarrier.cs;../../../src/HotReload.Loader/DataCopier.cs;../../../src/HotReload.Loader/FieldInitializers.cs;../../../src/HotReload.Loader/Snapshot.cs" />
+		<Compile Include="../../../src/HotReload.Loader/EndedBuilds.cs;../../../src/HotReload.Loader/LeftBehind.cs" />
 		<Reference Include="Colossal.Mono.Cecil"><Private>false</Private></Reference>
+		<Reference Include="Colossal.Localization"><Private>false</Private></Reference>
+		<Reference Include="cohtml.Net"><Private>false</Private></Reference>
 	</ItemGroup>
 </Project>
