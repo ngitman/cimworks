@@ -62,6 +62,10 @@ is in [spike-findings.md](spike-findings.md).
   reloaded but lost data that a read-only list was part of. Fixed since, as were two things that didn't show up with these two
   mods: hot builds had no code behind `SystemAPI` and `IJobEntity`, and a mod with an `ISystem` was told to restart after every
   change. Next: Election Atlas in the game again.
+- **2026-12-24, quick builds:** `cimworks dev` calls the C# compiler without MSBuild when only code changed
+  ([how](how-it-works.md#quick-builds)). From saving until the build is ready, that takes 0.3 instead of 1.2 seconds for the
+  sample, and 0.4 to 0.5 instead of 1.7 for Election Atlas. Tested with a stand-in for the game. The next run in the game is to
+  cover this too.
 - **2026-12-13, UI hot swap prototype:** `src/cimworks-ui` swapped the sample's UI in the game without a page reload
   (79 ms after sending), and kept an error inside the component that threw.
 

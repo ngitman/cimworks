@@ -8,6 +8,7 @@
 | `The running game doesn't have the loader, or an older one` | Quit the game and run `cimworks dev` again. It puts the loader into `Mods`. |
 | `This copy of cimworks was built without the loader` | Install the game's modding toolchain (Options > Modding), open a new terminal, and [install `cimworks`](command-line.md#installing-it) again. |
 | No `HotReload.log`, or no `Ready for builds` line in it | Check the loader is in `Mods\HotReloadLoader` and that you started the game through Steam. |
+| `The C# compiler alone makes a different DLL than this project's build` | Nothing is wrong, but every save takes a second or two to build, instead of a few tenths. Your project has a build step of its own that changes the DLL, such as a tool that merges or rewrites DLLs, or its builds are never the same twice (`<Deterministic>false</Deterministic>`, or a version with a `*`). [Quick builds](how-it-works.md#quick-builds) |
 | `Not watching …: it is inside the game's user-data folder` | Point `CS2_HOTRELOAD_DIR` outside it, or unset it to use the default. `cimworks dev` works either way. |
 | `X needs a game restart: …` | The message names the change that can't be swapped in. The old version keeps running. [What needs a restart](hot-reloadable-mods.md#what-reloads-and-what-doesnt). |
 | `Not reloading X: … was replaced while the game was running` | The copy in `Mods` is no longer the one the game started with, so the loader can't compare. Restart, and don't build the mod normally while the game runs. |

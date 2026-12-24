@@ -11,6 +11,25 @@
 		<HotDir Condition="'$(HotDir)' == ''">$(LOCALAPPDATA)\cs2dev\hot</HotDir>
 	</PropertyGroup>
 
+	<!--
+		With CimworksNotes=true, every C# project also notes next to the DLLs how it was compiled and which files that read.
+		`cimworks dev` then calls the compiler without MSBuild as long as only the code changes (QuickBuild.cs). For the note, the
+		compile has to run even if its DLL is up to date. NonExistentFile does that, as in Visual Studio's background builds.
+	-->
+	<PropertyGroup Condition="'$(CimworksNotes)' == 'true'">
+		<ProvideCommandLineArgs>true</ProvideCommandLineArgs>
+		<NonExistentFile>__NonExistentSubDir__\__NonExistentFile__</NonExistentFile>
+	</PropertyGroup>
+	<Target Name="CimworksNoteCompile" AfterTargets="CoreCompile" Condition="'$(CimworksNotes)' == 'true' and '@(CscCommandLineArgs)' != ''">
+		<ItemGroup>
+			<_CimworksRead Include="@(ReferencePathWithRefAssemblies);@(Analyzer);@(AdditionalFiles);@(EditorConfigFiles);@(EmbeddedResource);@(EmbeddedFiles);@(LinkResource)" />
+			<_CimworksRead Include="$(MSBuildAllProjects);$(KeyOriginatorFile);$(ApplicationIcon);$(Win32Manifest);$(Win32Resource);$(ResolvedCodeAnalysisRuleSet)" />
+			<_CimworksNote Include="project=$(MSBuildProjectFullPath);compiler=$(RoslynTargetsPath)\bincore\csc.dll;server=$(UseSharedCompilation);dll=$(TargetPath)" />
+			<_CimworksNote Include="@(Compile->'source=%(FullPath)');@(_CimworksRead->'read=%(FullPath)');@(CscCommandLineArgs->'arg=%(Identity)')" />
+		</ItemGroup>
+		<WriteLinesToFile File="$(HotDir)\$(MSBuildProjectName).$(TargetFramework).compile" Lines="@(_CimworksNote)" Overwrite="true" />
+	</Target>
+
 	<!-- Mod.targets turns its own steps off when NeedBuild is false, as it does for a listing-only update. -->
 	<Target Name="CimworksSkipDeploy" AfterTargets="BuildGetFullPaths">
 		<PropertyGroup>
