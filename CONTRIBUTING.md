@@ -20,6 +20,8 @@ Look through [Troubleshooting](docs/troubleshooting.md) first, then [open an iss
    The UI tool and the log viewer are written in Rust: `cargo test --manifest-path src/cimworks-ui/Cargo.toml`, and the
    same with `src/cimworks-logs`.
 
+   `cimworks test` has `tests/test/run.sh`, for Git Bash. It needs the modding toolchain, but doesn't start the game.
+
 2. If you changed the loader, run `tests/one-dll/run.sh` in Git Bash. It runs on the game's own Mono runtime without
    starting the game, and needs `CSII_MANAGEDPATH`. Every line with `PASS` or `RESTART` is as it should be.
 3. If you changed `cimworks release`, run `dotnet run --project tests/release`. It needs Git but not the game, and can't

@@ -33,6 +33,7 @@ Normally the game loads each mod's DLL once, at startup, so every C# change mean
 - ↩️ **Rollback.** If a new build throws while starting, the last good one comes back and an error tells you why, with the file and line. A change that can't be swapped in is refused with the reason.
 - 🔀 **The `cimworks` command.** Switches between your local build and the Paradox Mods copy of your mod, and launches the game through Steam.
 - 📦 **Releases.** `cimworks release` checks and packages a mod, then [uploads it to Paradox Mods](docs/releasing.md) after you confirm. New: no real upload has gone through it yet.
+- ✅ **Tests without the game.** `cimworks test` runs [tests of your mod's logic](docs/testing.md) in seconds, with no game to start and no city to load.
 - 🧪 **Samples.** Tiny mods, under the MIT license, to try things out and copy from.
 - 🎨 **UI hot swap (prototype).** [`cimworks-ui`](src/cimworks-ui/README.md) shows changes to your mod's JavaScript and CSS without reloading the game's UI page.
 
@@ -102,6 +103,7 @@ Next, [set up your own mod](docs/hot-reloadable-mods.md).
 | [Make your mod hot-reloadable](docs/hot-reloadable-mods.md) | Setup, keeping data, what reloads and what doesn't, tips from a real mod |
 | [The cimworks command](docs/command-line.md) | Switching between your dev build and the store copy, and following your mod's logs |
 | [Releasing a mod](docs/releasing.md) | Checking, packaging and uploading to Paradox Mods |
+| [Testing a mod without the game](docs/testing.md) | Your first test, reading the results, and what only the game can show |
 | [Troubleshooting](docs/troubleshooting.md) | Common messages, plus folders, settings and logs |
 | [How it works](docs/how-it-works.md) | What happens during a reload, and how rollback works |
 | [Reloading a one-DLL mod](docs/one-dll.md) | How the loader does it, and what was tested |
