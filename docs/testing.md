@@ -339,7 +339,7 @@ this `Directory.Build.targets` in the folder around both projects:
 runtime: it finds and runs the tests. `src/Cimworks.TestCity` has the test cities, and is the only one of them that is built
 against the game. `src/Cimworks/build/Cimworks.Test.*` is what a test build does differently.
 
-After a change, run `tests/test/run.sh` in Git Bash. It needs the toolchain, but not the game, and takes less than a minute. It
+After a change, run `tests/test/run.sh` in Git Bash. It needs the toolchain, but not the game, and takes about a minute. It
 checks that the sample's tests pass, that failures and crashes are reported, that test cities are what their files say, and that
 nothing is left behind. If you have saved cities of up to 100 MB, it also loads the smallest of them. That takes 1 to 2 GB of
 memory, and only reads the file.

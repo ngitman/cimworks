@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks `cimworks test`. Needs the game's modding toolchain. Doesn't start the game. Takes less than a minute.
+# Checks `cimworks test`. Needs the game's modding toolchain. Doesn't start the game. Takes about a minute.
 # If a city was saved in the game on this PC, it loads the smallest one, up to 100 MB. That needs 1 to 2 GB of memory.
 cd "$(dirname "$0")/../.." || exit 1
 dotnet build src/Cimworks -nologo -v q | grep " error "
