@@ -3,4 +3,10 @@
 		Stops MSBuild from importing the repo root's Directory.Build.props, which targets net48 against the
 		game's DLLs. cimworks is an ordinary .NET tool that runs outside the game.
 	-->
+	<PropertyGroup Condition="'$(Configuration)' == 'Release'">
+		<!-- Without this, the DLLs we give to others hold this computer's folders, and with them the Windows user name. -->
+		<PathMap>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\'))=/_/</PathMap>
+		<!-- Its table in the .pdb names the folder too. -->
+		<EnableSourceLink>false</EnableSourceLink>
+	</PropertyGroup>
 </Project>

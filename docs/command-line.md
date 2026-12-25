@@ -19,11 +19,17 @@ You need the game's modding toolchain (in the game: Options > Modding) and the
 git clone https://github.com/ngitman/cimworks.git
 cd cimworks
 dotnet pack src/Cimworks -o bin
-dotnet tool install --global Cimworks --add-source bin
+dotnet tool install --global Cimworks --configfile src/Cimworks/from-source.config
 ```
 
-`cimworks` then works in any folder. `dotnet tool uninstall --global Cimworks` removes it. To update it, remove it that way,
-get the new code, and run the last two commands again.
+The config file makes NuGet look only in `bin`, and never for a package of that name on the internet.
+
+`cimworks` then works in any folder. `cimworks --version` says which version you have, and which version of the game its hot
+reload loader was made for.
+
+To update it, run `dotnet tool uninstall --global Cimworks`, get the new code, and run the last two commands again. The next
+`cimworks dev` also updates the loader in the game's `Mods` folder. To remove it, uninstall it the same way, and delete
+`HotReloadLoader` from `Mods`.
 
 `cimworks logs` also needs its viewer, which has to be built [before you pack](#following-your-mods-logs).
 

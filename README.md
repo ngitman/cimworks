@@ -53,7 +53,7 @@ Normally the game loads each mod's DLL once, at startup, so every C# change mean
    git clone https://github.com/ngitman/cimworks.git
    cd cimworks
    dotnet pack src/Cimworks -o bin
-   dotnet tool install --global Cimworks --add-source bin
+   dotnet tool install --global Cimworks --configfile src/Cimworks/from-source.config
    ```
 
 2. **Start it in a mod's folder**, with the game closed. That can be your own mod, or the sample:

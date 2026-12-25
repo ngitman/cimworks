@@ -6,6 +6,13 @@
 		<RootNamespace>HotReload</RootNamespace>
 		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 	</PropertyGroup>
+	<!-- `cimworks dev` tells when your game is another version than this was built for. The game writes the file when it starts. -->
+	<PropertyGroup Condition="Exists('$(CSII_USERDATAPATH)\version')">
+		<GameVersion>$([System.IO.File]::ReadAllText('$(CSII_USERDATAPATH)\version').Split(' ')[0].Trim())</GameVersion>
+	</PropertyGroup>
+	<ItemGroup Condition="'$(GameVersion)' != ''">
+		<AssemblyMetadata Include="GameVersion" Value="$(GameVersion)" />
+	</ItemGroup>
 	<ItemGroup>
 		<!-- Ships with the game; used at runtime to give each reloaded assembly a unique name. -->
 		<Reference Include="Colossal.Mono.Cecil"><Private>false</Private></Reference>

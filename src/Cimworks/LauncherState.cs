@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // With the additional permission in LICENSE-EXCEPTION.md (combining with Cities: Skylines II and its libraries).
 
-using Microsoft.Data.Sqlite;
-
 namespace Cimworks;
 
 sealed record Playset(string Id, string Name, bool IsActive);
@@ -46,15 +44,14 @@ sealed class LauncherState
                     File.Copy(dbPath + suffix, copy + suffix);
 
             var state = new LauncherState();
-            using (var connection = new SqliteConnection($"Data Source={copy};Pooling=False"))
+            using (var database = new WindowsSqlite(copy))
             {
-                connection.Open();
-                Query(connection, "select id, name, isActive from playsets where coalesce(isRemoved, 0) = 0",
-                    r => state.Playsets.Add(new Playset(r.GetString(0), Str(r, 1) ?? "(unnamed)", !r.IsDBNull(2) && r.GetInt64(2) != 0)));
-                Query(connection, "select id, pdxId, coalesce(displayName, name), version, dirPath from mods",
-                    r => state.Mods.Add(new StoreMod(r.GetString(0), Str(r, 1), Str(r, 2) ?? "(unnamed)", Str(r, 3), Str(r, 4))));
-                Query(connection, "select playsetId, modId, enabled from playsets_mods",
-                    r => state.m_Enabled[(r.GetString(0), r.GetString(1))] = !r.IsDBNull(2) && r.GetInt64(2) != 0);
+                database.Query("select id, name, isActive from playsets where coalesce(isRemoved, 0) = 0",
+                    column => state.Playsets.Add(new Playset(column(0)!, column(1) ?? "(unnamed)", IsTrue(column(2)))));
+                database.Query("select id, pdxId, coalesce(displayName, name), version, dirPath from mods",
+                    column => state.Mods.Add(new StoreMod(column(0)!, column(1), column(2) ?? "(unnamed)", column(3), column(4))));
+                database.Query("select playsetId, modId, enabled from playsets_mods",
+                    column => state.m_Enabled[(column(0)!, column(1)!)] = IsTrue(column(2)));
             }
             return state;
         }
@@ -70,14 +67,5 @@ sealed class LauncherState
         }
     }
 
-    static string? Str(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : Convert.ToString(r.GetValue(i));
-
-    static void Query(SqliteConnection connection, string sql, Action<SqliteDataReader> row)
-    {
-        using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = sql;
-        using SqliteDataReader reader = command.ExecuteReader();
-        while (reader.Read())
-            row(reader);
-    }
+    static bool IsTrue(string? column) => column is not (null or "0");
 }

@@ -19,6 +19,10 @@
 		<AutomaticallyUseReferenceAssemblyPackages>false</AutomaticallyUseReferenceAssemblyPackages>
 		<AssemblySearchPaths>$(GameManagedPath);$(AssemblySearchPaths)</AssemblySearchPaths>
 	</PropertyGroup>
+	<PropertyGroup Condition="'$(Configuration)' == 'Release'">
+		<!-- Without this, the DLLs we give to others hold this computer's folders, and with them the Windows user name. -->
+		<PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
+	</PropertyGroup>
 
 	<ItemGroup>
 		<Reference Include="mscorlib"><Private>false</Private></Reference>

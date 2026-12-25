@@ -54,6 +54,10 @@ switch (command)
         return TestCommand.Run(commandArgs);
     case TestHost.Command:
         return TestHost.Run(commandArgs);
+    case "--version":
+        Console.WriteLine($"cimworks {typeof(GamePaths).Assembly.GetName().Version!.ToString(3)}, "
+            + (DevCommand.LoaderGameVersion() is { } game ? $"hot reload loader for game version {game}" : "without a hot reload loader"));
+        return 0;
     default:
         Console.WriteLine($"""
             cimworks: dev tools for Cities: Skylines II modders
@@ -72,6 +76,8 @@ switch (command)
 
             Dev mode needs a playset with the store copies disabled (e.g. "Dev"); switch playsets in the
             launcher or the game's Playsets menu. cimworks reads playsets but never changes them.
+
+            cimworks --version says which version this is, and which version of the game its hot reload loader was made for.
 
             Options: --user-data <dir>  the game's user data folder (default: CSII_USERDATAPATH, then LocalLow)
                      --stash <dir>      where stashed builds go (default: CS2DEV_STASH, then %LOCALAPPDATA%\cs2dev\stash);

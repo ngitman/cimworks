@@ -4,7 +4,7 @@ Issues and pull requests are welcome, especially reports of which game versions 
 
 ## Reporting a problem
 
-Look through [Troubleshooting](docs/troubleshooting.md) first, then [open an issue](https://github.com/ngitman/cimworks/issues) with your game version, what you did, and `HotReload.log`. Issues are public, so check the log for anything private before you attach it.
+Look through [Troubleshooting](docs/troubleshooting.md) first, then [open an issue](https://github.com/ngitman/cimworks/issues) with your game version, what `cimworks --version` says, what you did, and `HotReload.log`. Issues are public, so check the log for anything private before you attach it.
 
 ## Making a change
 
@@ -30,12 +30,16 @@ Look through [Troubleshooting](docs/troubleshooting.md) first, then [open an iss
    upload anything.
 5. If you changed `cimworks test`, run `tests/test/run.sh` in Git Bash. It needs the modding toolchain, but doesn't start the
    game.
-6. Then try it in the game with the sample mod, as in the [quick start](README.md#quick-start). In the mod's folder,
+6. If you added a file or a library to `cimworks`, commit it and run `src/Cimworks/pack.sh` in Git Bash, with the game closed. It
+   makes the package that people install, checks what is in it, and tries it in a temporary folder. It uploads nothing.
+7. Then try it in the game with the sample mod, as in the [quick start](README.md#quick-start). In the mod's folder,
    `dotnet run --project ../../src/Cimworks -- dev` runs your version of the command. `HotReload.ToyModule` tests a separate
    hot module: build it with `-p:HotDir="$env:LOCALAPPDATA\cs2dev\hot"`.
-7. Open a pull request that says what changed, why, and which game version you tested.
+8. Open a pull request that says what changed, why, and which game version you tested.
 
 Please never commit the game's DLLs or other files from the game: the projects reference them from your own install.
+
+For the maintainer: [publishing a new version](docs/publishing.md).
 
 ## Roadmap
 
