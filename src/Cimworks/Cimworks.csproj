@@ -11,12 +11,24 @@
 		<PackAsTool>true</PackAsTool>
 		<ToolCommandName>cimworks</ToolCommandName>
 		<PackageId>Cimworks</PackageId>
-		<Version>0.2.0</Version>
+		<Version>0.3.0</Version>
+		<!-- Also runs where only a newer .NET is installed. -->
+		<RollForward>Major</RollForward>
+		<Authors>Nicholas Gitman</Authors>
+		<Copyright>Copyright (C) 2026 Nicholas Gitman</Copyright>
+		<Description>Dev tools for Cities: Skylines II mods: swap changed C# code into the running game, test a mod without the game, follow its logs, and release it to Paradox Mods. For Windows. Needs the game's modding toolchain and the .NET SDK 8 or later.</Description>
+		<PackageProjectUrl>https://github.com/ngitman/cimworks</PackageProjectUrl>
+		<RepositoryUrl>https://github.com/ngitman/cimworks</RepositoryUrl>
+		<PackageTags>cities-skylines-2 csii modding hot-reload</PackageTags>
+		<!-- NuGet's licence expressions can't name our additional permission, so the package brings both texts. -->
+		<PackageLicenseFile>LICENSE-EXCEPTION.md</PackageLicenseFile>
+		<PackageReadmeFile>nuget-readme.md</PackageReadmeFile>
 	</PropertyGroup>
 	<ItemGroup>
+		<None Include="..\..\LICENSE;..\..\LICENSE-EXCEPTION.md;THIRD-PARTY-NOTICES.txt;nuget-readme.md" Pack="true" PackagePath="\" />
+	</ItemGroup>
+	<ItemGroup>
 		<InternalsVisibleTo Include="ReleaseTest" />
-		<!-- Reads a copy of the Paradox launcher's database to see playsets. Never writes to it. -->
-		<PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
 	</ItemGroup>
 	<ItemGroup>
 		<None Include="build\Cimworks.Hot.targets" Link="Cimworks.Hot.targets" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

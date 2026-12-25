@@ -4,6 +4,7 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using Cimworks.Release;
 
@@ -21,6 +22,8 @@ sealed class DevCommand
             """;
 
     const string kLoader = "HotReload.Loader";
+    /// <summary>The loader that came with this copy of cimworks.</summary>
+    static readonly string s_Loader = Path.Combine(AppContext.BaseDirectory, kLoader + ".dll");
 
     readonly GamePaths m_Paths;
     readonly ModProject m_Project;
@@ -54,6 +57,10 @@ sealed class DevCommand
             return 1;
         }
     }
+
+    /// <summary>The game version that the loader was built for, such as "1.7.0f1". Null if it isn't there or doesn't say.</summary>
+    public static string? LoaderGameVersion() => !File.Exists(s_Loader) ? null
+        : Assembly.LoadFile(s_Loader).GetCustomAttributes<AssemblyMetadataAttribute>().FirstOrDefault(a => a.Key == "GameVersion")?.Value;
 
     int Run()
     {
@@ -115,6 +122,7 @@ sealed class DevCommand
             return false;
         if (inbox != null)
         {
+            WarnAboutGameVersion();
             Say("Ready. Save a file to swap it in. R: start over with empty data, Q: stop");
             bool fresh = false;
             while (!game.HasExited)
@@ -159,7 +167,10 @@ sealed class DevCommand
             if (GameInbox.Of(game.Id) is { } inbox)
                 return inbox;
             if (DateTime.Now - game.StartTime > TimeSpan.FromMinutes(5))
+            {
+                WarnAboutGameVersion();
                 throw new ReleaseException($"The running game doesn't have the loader, or an older one. Quit the game and run this again, which puts it into {m_Paths.Mods}.");
+            }
             if (NextKey(500) == 'q')
             {
                 stopped = true;
@@ -269,20 +280,27 @@ sealed class DevCommand
     /// <summary>Puts the loader that came with this tool into the Mods folder. Only while the game is closed.</summary>
     void InstallLoader()
     {
-        string source = Path.Combine(AppContext.BaseDirectory, kLoader + ".dll");
         string target = (Directory.Exists(m_Paths.Mods) ? Directory.GetFiles(m_Paths.Mods, kLoader + ".dll", SearchOption.AllDirectories).FirstOrDefault() : null)
             ?? Path.Combine(m_Paths.Mods, "HotReloadLoader", kLoader + ".dll");
-        if (!File.Exists(source))
+        if (!File.Exists(s_Loader))
         {
             if (File.Exists(target))
                 return;
             throw new ReleaseException("This copy of cimworks was built without the loader. Build it where the game's modding toolchain is installed (Options > Modding).");
         }
-        if (File.Exists(target) && Candidate.Sha256(source) == Candidate.Sha256(target))
+        if (File.Exists(target) && Candidate.Sha256(s_Loader) == Candidate.Sha256(target))
             return;
         Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-        File.Copy(source, target, overwrite: true);
+        File.Copy(s_Loader, target, overwrite: true);
         Say($"Put the hot reload loader into {Path.GetDirectoryName(target)}");
+    }
+
+    /// <summary>The game writes its version down when it starts, so this is only right once it runs.</summary>
+    void WarnAboutGameVersion()
+    {
+        if (LoaderGameVersion() is { } builtFor && m_Paths.GameVersion() is { } version && version != builtFor)
+            Say($"Your game is version {version}, but this cimworks was made for {builtFor}, so hot reload may not work. "
+                + "How to get a newer one: https://github.com/ngitman/cimworks/blob/main/docs/command-line.md#installing-it", ConsoleColor.Yellow);
     }
 
     /// <summary>The game loads what is in Mods and what the playset has, even if that is the same mod twice.</summary>

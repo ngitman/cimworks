@@ -6,7 +6,7 @@ cd "$(dirname "$0")" || exit 1
 cimworks="${CIMWORKS:-$PWD/../../src/Cimworks/bin/Debug/net8.0/cimworks.exe}"
 managed="${CSII_MANAGEDPATH//\\//}"
 if tasklist 2>/dev/null | grep -qi "^Cities2"; then echo "Close the game first: cimworks dev would find that one."; exit 1; fi
-dotnet build StandIn -nologo -v q | grep " error " & dotnet build ../../src/Cimworks -nologo -v q | grep " error " & wait
+dotnet build StandIn -nologo -v q | grep " error " & { [ -n "$CIMWORKS" ] || dotnet build ../../src/Cimworks -nologo -v q | grep " error "; } & wait
 work=$(mktemp -d); w=$(cygpath -m "$work"); failed=0
 dev=""
 trap '' PIPE # cimworks may be gone already when the clean-up tells it to stop
@@ -66,7 +66,9 @@ bin() { md5sum "$work"/*/bin/Debug/*.dll; }
 quick() { [ "$(bin)" = "$whole" ] && pass "$1 without MSBuild" || fail "MSBuild ran for: $1"; }
 whole() { [ "$(bin)" != "$whole" ] && pass "$1 with MSBuild" || fail "MSBuild didn't run for: $1"; whole=$(bin); }
 
+echo "9.9.9f9 (1.2) [3.4]" > "$work/version" # the game writes this when it starts
 start; expect "a running game gets the code at once" "Swapped MyMod$"; whole=$(bin)
+grep -q "Your game is version 9.9.9f9, but this cimworks was made for [1-9]" "$work/dev.txt" && pass "it says when the loader is for another version of the game" || fail "$(cat "$work/dev.txt")"
 sed -i 's/=> 1/=> 2/' "$work/Core/Rules.cs"; expect "a change in the other DLL swaps both" "Swapped Core+MyMod$"
 sed -i 's/=> 2/=> oops/' "$work/Core/Rules.cs"; expect "compile error, with a short path" " Core.Rules.cs(1,.*error CS0103"
 sed -i 's/=> oops/=> 3/' "$work/Core/Rules.cs"; expect "fixed" "Swapped Core+MyMod$"
@@ -99,7 +101,9 @@ printf q >&3; sleep 0.5
 
 # A step of its own that changes the DLL after the compile, as tools that merge or rewrite DLLs do.
 sed -i 's#</Project>#<Target Name="Weave" AfterTargets="CoreCompile"><Exec Command="echo.>>\&quot;@(IntermediateAssembly->\x27%(FullPath)\x27)\&quot;" /></Target></Project>#' "$work/My mod/MyMod.csproj"
+"$cimworks" --version | tr -d '\r' | sed 's/.*game version //' > "$work/version"
 start; expect "a mod that changed since the game started" "Swapped"
+grep -q "Your game is version" "$work/dev.txt" && fail "$(cat "$work/dev.txt")" || pass "and nothing when it is the right one"
 grep -q "alone makes a different DLL" "$work/dev.txt" && pass "a build that does more than compile is noticed" || fail "$(cat "$work/dev.txt")"
 whole=$(bin); sed -i 's/=> 8/=> 9/' "$work/Core/Rules.cs"; expect "a change in it" "Swapped Core+MyMod$"; whole "a change in it"
 [ "$(grep -c "alone makes" "$work/dev.txt")" = 1 ] || fail "said more than once: $(cat "$work/dev.txt")"

@@ -7,6 +7,8 @@
 | `cimworks dev` keeps waiting for the game | The Paradox launcher or a question from Steam is open. Go on there. |
 | `The running game doesn't have the loader, or an older one` | Quit the game and run `cimworks dev` again. It puts the loader into `Mods`. |
 | `This copy of cimworks was built without the loader` | Install the game's modding toolchain (Options > Modding), open a new terminal, and [install `cimworks`](command-line.md#installing-it) again. |
+| `Your game is version …, but this cimworks was made for …` | Go on, it may well work. If it doesn't, [get a newer version](command-line.md#installing-it). If you built `cimworks` yourself, build and install it again: that makes the loader for the game you have. |
+| `Settings file 'DotnetToolSettings.xml' was not found in the package`, when installing | Your .NET SDK is older than 8. Install a [newer one](https://dotnet.microsoft.com/download), and open a new terminal. |
 | No `HotReload.log`, or no `Ready for builds` line in it | Check the loader is in `Mods\HotReloadLoader` and that you started the game through Steam. |
 | `The C# compiler alone makes a different DLL than this project's build` | Nothing is wrong, but every save takes a second or two to build, instead of a few tenths. Your project has a build step of its own that changes the DLL, such as a tool that merges or rewrites DLLs, or its builds are never the same twice (`<Deterministic>false</Deterministic>`, or a version with a `*`). [Quick builds](how-it-works.md#quick-builds) |
 | `Not watching …: it is inside the game's user-data folder` | Point `CS2_HOTRELOAD_DIR` outside it, or unset it to use the default. `cimworks dev` works either way. |
@@ -27,7 +29,7 @@
 | An error in a reloaded build has no line numbers | Build with `<DebugType>portable</DebugType>`, and if you copy builds yourself, copy the `.pdb` too. `HotReload.log` has a `No line numbers for X` line if the `.pdb` was there but didn't fit. |
 | `'options.inputHintsType.update' was not called before getValueUnsafe!` in `UI.log` | Harmless: the game's old UI page complaining while a new one loads. See [Keeping the UI page](how-it-works.md#keeping-the-ui-page). |
 
-Still stuck? [Open an issue](https://github.com/ngitman/cimworks/issues) with your game version and `HotReload.log`. Check the log for anything private first, such as your Windows user name in file paths.
+Still stuck? [Open an issue](https://github.com/ngitman/cimworks/issues) with your game version, what `cimworks --version` says, and `HotReload.log`. Check the log for anything private first, such as your Windows user name in file paths.
 
 ## Folders, settings and logs
 
