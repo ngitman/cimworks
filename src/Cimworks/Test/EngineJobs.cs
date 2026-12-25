@@ -15,8 +15,11 @@ static unsafe class EngineJobs
 {
     /// <summary>What the engine keeps for each kind of job.</summary>
     /// <param name="Execute">Handle of the delegate that runs it.</param>
+    /// <param name="Compiled">The same as machine code, or 0. See <see cref="CompiledJobs"/>.</param>
+    /// <param name="Name">Of the job's type.</param>
+    /// <param name="Size">Of its data.</param>
     /// <param name="Arrays">Where its data has NativeArrays. See <see cref="Resolve"/>.</param>
-    sealed record JobKind(uint Execute, int Size, int[] Arrays);
+    sealed record JobKind(uint Execute, nint Compiled, string Name, int Size, int[] Arrays);
 
     /// <summary>Unity.Jobs.LowLevel.Unsafe.JobsUtility.JobScheduleParameters.</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -51,6 +54,9 @@ static unsafe class EngineJobs
     static readonly List<JobKind> s_Kinds = new();
     static readonly Queue<uint> s_Exceptions = new();
     static int s_Running;
+
+    /// <summary>The job that runs as machine code now. It isn't in a stack trace.</summary>
+    public static string? Compiled { get; private set; }
 
     public static void Register(EngineCalls engine)
     {
@@ -93,7 +99,9 @@ static unsafe class EngineJobs
         uint align;
         var arrays = new List<int>();
         FindArrays(type, 0, arrays);
-        s_Kinds.Add(new JobKind(Mono.mono_gchandle_new(execute, pinned: 0), Mono.mono_class_value_size(type, &align), arrays.ToArray()));
+        string signature = Mono.ReadString(TestHost.CallRunner("Signature", execute))!;
+        s_Kinds.Add(new JobKind(Mono.mono_gchandle_new(execute, pinned: 0), CompiledJobs.Find(signature), Mono.ReadObject(job)!.Replace('+', '.'),
+            Mono.mono_class_value_size(type, &align), arrays.ToArray()));
         return s_Kinds.Count;
     }
 
@@ -117,8 +125,12 @@ static unsafe class EngineJobs
 
     /// <param name="list">A list that was filled after the job was scheduled: a pointer, then its length.</param>
     [UnmanagedCallersOnly]
-    static void ScheduleDeferred(Parameters* job, int batch, byte* list, void* safety, Handle* handle) =>
-        Run(job, *(int*)(list + sizeof(void*)), batch, handle);
+    static void ScheduleDeferred(Parameters* job, int batch, byte* list, void* safety, Handle* handle)
+    {
+        int length;
+        EngineMemory.Copy(&length, list + sizeof(nint), sizeof(int));
+        Run(job, length, batch, handle);
+    }
 
     static void Run(Parameters* job, int length, int batch, Handle* handle)
     {
@@ -139,11 +151,19 @@ static unsafe class EngineJobs
         var ranges = new Ranges { BatchSize = Math.Max(batch, 1), Jobs = 1, Length = length, Range = range };
         nint nothing = 0;
         int index = 0;
-        void** args = stackalloc void*[] { data, &nothing, &nothing, &ranges, &index };
         nint exception = 0;
+        string? before = Compiled; // a job can run others
+        Compiled = kind.Compiled == 0 ? null : kind.Name;
         s_Running++;
-        Mono.mono_runtime_delegate_invoke(Mono.mono_gchandle_get_target(kind.Execute), args, &exception);
+        if (kind.Compiled != 0)
+            ((delegate* unmanaged<void*, nint, nint, Ranges*, int, void>)kind.Compiled)(data, nothing, nothing, &ranges, index);
+        else
+        {
+            void** args = stackalloc void*[] { data, &nothing, &nothing, &ranges, &index };
+            Mono.mono_runtime_delegate_invoke(Mono.mono_gchandle_get_target(kind.Execute), args, &exception);
+        }
         s_Running--;
+        Compiled = before;
         if (exception != 0)
             s_Exceptions.Enqueue(Mono.mono_gchandle_new(exception, pinned: 0));
         NativeMemory.AlignedFree(copy);
@@ -158,9 +178,7 @@ static unsafe class EngineJobs
         nint pointer = *(nint*)array;
         if ((pointer & 1) == 0)
             return;
-        byte* list = (byte*)(pointer - 1);
-        *(nint*)array = *(nint*)list;
-        *(int*)(array + sizeof(nint)) = *(int*)(list + sizeof(nint));
+        EngineMemory.Copy(array, (void*)(pointer - 1), sizeof(nint) + sizeof(int));
     }
 
     /// <summary>Hands out a parallel job's indices in batches, as the engine does.</summary>

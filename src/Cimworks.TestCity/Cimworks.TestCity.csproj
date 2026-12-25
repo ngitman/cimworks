@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<!--
+		Cities for a mod's tests: `cimworks test` adds this DLL to every test project. It runs inside the game's Mono runtime,
+		like src/Cimworks.TestRunner, but uses the game's classes, so it can only be built where the game is installed.
+	-->
+	<PropertyGroup>
+		<OutputType>Library</OutputType>
+		<RootNamespace>Cimworks</RootNamespace>
+		<!-- What an editor shows while somebody writes a test. -->
+		<GenerateDocumentationFile>true</GenerateDocumentationFile>
+	</PropertyGroup>
+	<ItemGroup>
+		<Reference Include="Colossal.IO.AssetDatabase"><Private>false</Private></Reference>
+		<Reference Include="Colossal.Localization"><Private>false</Private></Reference>
+		<Reference Include="Colossal.Mathematics"><Private>false</Private></Reference>
+		<Reference Include="Colossal.PSI.Common"><Private>false</Private></Reference>
+		<Reference Include="Unity.InputSystem"><Private>false</Private></Reference>
+		<Reference Include="Unity.Mathematics"><Private>false</Private></Reference>
+	</ItemGroup>
+</Project>

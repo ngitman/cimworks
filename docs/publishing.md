@@ -3,7 +3,8 @@
 # Publishing Cimworks
 
 For the maintainer: how a new version gets to [nuget.org](https://www.nuget.org), where people install `cimworks` from. The hot
-reload loader in the package is compiled against the game, so the package can only be made on a PC that has the game.
+reload loader and the test cities in the package are compiled against the game, so the package can only be made on a PC that has
+the game.
 
 **Status:** nothing has been uploaded yet. Until then, everybody [builds it from source](command-line.md#installing-it).
 
@@ -14,7 +15,8 @@ Publish one when there is something new, and after a game update: the loader is 
 
 1. **Raise the number:** `<Version>` in `src/Cimworks/Cimworks.csproj`. Merge that to `main`. An uploaded version can't be changed
    or deleted, only hidden, so every upload needs a new number.
-2. **After a game update,** check in the game that hot reload still works, with the [sample](../README.md#quick-start).
+2. **After a game update,** check in the game that hot reload still works, with the [sample](../README.md#quick-start), and run
+   `tests/test/run.sh` for `cimworks test`.
 3. **Make the package** from an up-to-date `main`, in Git Bash and with the game closed:
 
    ```bash

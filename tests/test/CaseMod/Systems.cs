@@ -149,6 +149,25 @@ namespace CaseMod
             public void Execute() => throw new InvalidOperationException("broken job"); // throws in a job
         }
 
+        /// <summary>Nothing checks the index, as in the game.</summary>
+        struct TooFarJob : IJob
+        {
+            public NativeArray<int> Numbers;
+
+            public void Execute()
+            {
+                for (int i = 0; i <= Numbers.Length; i++)
+                    Numbers[i] = i; // writes behind the array
+            }
+        }
+
+        internal static void WriteTooFar()
+        {
+            var numbers = new NativeArray<int>(4, Allocator.TempJob);
+            new TooFarJob { Numbers = numbers }.Schedule().Complete();
+            numbers.Dispose();
+        }
+
         protected override void OnUpdate()
         {
             s_Log.Info("still fine");

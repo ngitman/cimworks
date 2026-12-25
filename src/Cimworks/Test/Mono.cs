@@ -14,6 +14,16 @@ static unsafe partial class Mono
 {
     const string kDll = "mono";
 
+    /// <summary>MonoDebugSourceLocation.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SourceLine
+    {
+        public nint File;
+        public int Row;
+        public int Column;
+        public int Offset;
+    }
+
     /// <summary>Loads the runtime. Nothing below works before this.</summary>
     public static void Load(string dll)
     {
@@ -25,9 +35,6 @@ static unsafe partial class Mono
     public static partial void mono_set_dirs(string assemblies, string config);
     [LibraryImport(kDll, StringMarshalling = StringMarshalling.Utf8)]
     public static partial void mono_set_assemblies_path(string folders);
-    /// <summary>Takes the options of Mono's command line that are about running code.</summary>
-    [LibraryImport(kDll, StringMarshalling = StringMarshalling.Utf8)]
-    public static partial void mono_jit_parse_options(int count, string[] options);
     /// <param name="format">1 reads .pdb files, for line numbers in stack traces.</param>
     [LibraryImport(kDll)]
     public static partial void mono_debug_init(int format);
@@ -50,6 +57,10 @@ static unsafe partial class Mono
     [LibraryImport(kDll)]
     public static partial nint mono_runtime_delegate_invoke(nint function, void** args, nint* exception);
 
+    /// <summary>The exception is thrown as soon as the internal call returns.</summary>
+    [LibraryImport(kDll)]
+    public static partial int mono_runtime_set_pending_exception(nint exception, int overwrite);
+
     /// <summary>Gives Mono the code of a method that is declared as an internal call. The latest one counts.</summary>
     /// <param name="name">For example Unity.Jobs.JobHandle::ScheduleBatchedJobs, or Outer/Inner::Method.</param>
     [LibraryImport(kDll, StringMarshalling = StringMarshalling.Utf8)]
@@ -64,7 +75,34 @@ static unsafe partial class Mono
     [LibraryImport(kDll)]
     private static partial nint mono_object_to_string(nint obj, nint* exception);
     [LibraryImport(kDll)]
+    public static partial nint mono_array_new(nint domain, nint type, nuint length);
+    [LibraryImport(kDll)]
+    public static partial nuint mono_array_length(nint array);
+    [LibraryImport(kDll)]
     public static partial void* mono_array_addr_with_size(nint array, int elementSize, nuint index);
+    [LibraryImport(kDll)]
+    public static partial nint mono_object_get_class(nint obj);
+    [LibraryImport(kDll)]
+    public static partial nint mono_class_get_image(nint type);
+    [LibraryImport(kDll)]
+    public static partial nint mono_method_get_class(nint method);
+    [LibraryImport(kDll)]
+    public static partial byte* mono_image_get_filename(nint image);
+    [LibraryImport(kDll)]
+    public static partial nint mono_method_full_name(nint method, int signature);
+    /// <param name="visit">Gets each method that was running, from the innermost, and returns 1 to stop.</param>
+    /// <param name="registers">Windows' CONTEXT at that moment.</param>
+    /// <param name="data">Passed on to it.</param>
+    [LibraryImport(kDll)]
+    public static partial void mono_stack_walk_async_safe(delegate* unmanaged<nint, nint, nint, int, void*, int> visit, void* registers, void* data);
+    /// <param name="offset">In the method's machine code.</param>
+    /// <returns>Null if the method's DLL has no .pdb.</returns>
+    [LibraryImport(kDll)]
+    public static partial SourceLine* mono_debug_lookup_source_location(nint method, int offset, nint domain);
+    /// <param name="visit">Gets each method that is running, from the innermost, and returns 1 to stop.</param>
+    /// <param name="data">Passed on to it.</param>
+    [LibraryImport(kDll)]
+    public static partial void mono_stack_walk_no_il(delegate* unmanaged<nint, int, int, int, void*, int> visit, void* data);
 
     [LibraryImport(kDll)]
     public static partial uint mono_gchandle_new(nint obj, int pinned);

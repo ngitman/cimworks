@@ -66,6 +66,9 @@ is in [spike-findings.md](spike-findings.md).
   ([how](how-it-works.md#quick-builds)). From saving until the build is ready, that takes 0.3 instead of 1.2 seconds for the
   sample, and 0.4 to 0.5 instead of 1.7 for Election Atlas. Tested with a stand-in for the game. The next run in the game is to
   cover this too.
+- **2026-12-24, test cities:** in `cimworks test`, a mod's tests can run in a city with the game's own systems, described in a file
+  or loaded from a save ([how](testing.md#how-a-test-city-is-made)). Tried with the sample, with Election Atlas, and with saves of
+  5,000 to 470,000 people. Not compared with the running game yet.
 - **2026-12-13, UI hot swap prototype:** `src/cimworks-ui` swapped the sample's UI in the game without a page reload
   (79 ms after sending), and kept an error inside the component that threw.
 
@@ -82,8 +85,8 @@ is in [spike-findings.md](spike-findings.md).
 - **No injection framework** (2026-12-22). Considered: state objects that Cimworks injects into systems, the way Google Guice
   would. Injection answers who makes an object, and the game already does that: `World.GetOrCreateSystemManaged` makes each
   system once and gives it to whoever asks. The question here is what becomes of the data when its class is replaced, and
-  injected state would tie the mod that players get to a Cimworks DLL. Injection does fit where a test wants to swap a system
-  of the game for a stand-in, see [below](#test-mods-without-opening-the-game-first-probe-2026-12-22).
+  injected state would tie the mod that players get to a Cimworks DLL. Tests don't need it either: where a system of the game
+  can't run, the world hands out a stand-in, see [below](#test-mods-without-opening-the-game-first-probe-2026-12-22).
 - **Its own open-source repo**, not part of Election Atlas. No CS2 hot reloader exists that we could find.
 - **Not a mod dependency.** It's a dev-only tool: it reflects into private game fields, and the code of every old
   build stays in memory until quit. Players never install it, and the mod never references it.
@@ -202,7 +205,7 @@ known, dev mode must make sure the store copy is off. The options:
 
 ### Test mods without opening the game (first probe, 2026-12-22)
 
-The goal is `cimworks test`: a mod's tests run in seconds, without the game and without a city to load.
+The goal is `cimworks test`: a mod's tests run in seconds, without the game.
 
 **What the probe showed.** A small program started the game's own Mono runtime and played Unity's engine: 30 of its 8,864
 native calls got a real answer (memory, jobs, logging, folders), and the others return nothing. In it:
@@ -224,14 +227,15 @@ So a mod's own logic can be tested this way, and the work is in the stand-ins. W
 1. **Logic.** A test makes entities, updates a system of the mod and checks what came out. Tests are in a project of their own,
    so the mod still only defines the mod. **Built 2026-12-23** as [`cimworks test`](testing.md). Open: `cimworks dev` could run
    them after every save, before the swap.
-2. **Stand-ins for the game's systems.** A test says what a system gets when it asks the world for one: the real one, or a small
-   one with fixed answers, such as a clock or a population. This is where the idea behind Guice fits. Best grown from what real
-   mods need, one system at a time.
+2. **The game's systems.** The idea was a stand-in for each one that a mod asks for, such as a clock with a fixed time. **Built
+   2026-12-24** the other way round, as [test cities](testing.md#test-cities): all but 24 of the game's systems start without its
+   engine, and only those get a stand-in, an empty one. A mod asks the world for a system as always, so nothing has to be
+   injected. Open: comparing a test city with the same city in the running game.
 3. **The real game, by itself.** Start it through Steam, load a small test city, run the mod's checks, report through the folder
-   that `cimworks dev` uses, and quit. Takes minutes, but covers saves, the UI and other mods. Find out first whether the game
+   that `cimworks dev` uses, and quit. Takes minutes, but covers the UI, drawing and other mods. Find out first whether the game
    can start without graphics (Unity's `-batchmode -nographics`), given that it has to be launched through Steam.
 
-The first two don't cover anything on screen, nor saves. They can miss what only the real game does, so step 3 stays the last word.
+The first two don't cover anything on screen. They can miss what only the real game does, so step 3 stays the last word.
 
 Form: a `cimworks` command (a .NET tool, so it's C# like the loader and installs with one `dotnet tool install`)
 plus the always-loaded dev mod (the loader, later with a small in-game dev panel).

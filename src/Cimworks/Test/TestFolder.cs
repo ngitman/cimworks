@@ -20,7 +20,10 @@ sealed class TestFolder(string root)
     public string Temp => Path.Combine(root, "temp");
     /// <summary>In place of Documents, AppData and the other folders Windows has for a user.</summary>
     public string Windows => Path.Combine(root, "windows");
-    /// <summary>Holds the name of the running test, until all are done. This is how a crash is noticed.</summary>
+    /// <summary>
+    /// Holds the name of the running test, until all are done. This is how a crash is noticed, and <see cref="Crash"/> adds
+    /// what was running.
+    /// </summary>
     public string Running => Path.Combine(root, "running.txt");
 
     public static TestFolder Create()
