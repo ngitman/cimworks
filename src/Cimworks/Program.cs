@@ -51,7 +51,7 @@ switch (command)
             return Console.ReadLine();
         });
     case "test":
-        return TestCommand.Run(commandArgs);
+        return TestCommand.Run(commandArgs, paths);
     case TestHost.Command:
         return TestHost.Run(commandArgs);
     case "--version":

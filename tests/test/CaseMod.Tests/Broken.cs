@@ -3,9 +3,12 @@
 // With the additional permission in LICENSE-EXCEPTION.md (combining with Cities: Skylines II and its libraries).
 
 using System;
+using Cimworks;
 using Colossal.Assertions;
 using Colossal.TestFramework;
-using Unity.Collections.LowLevel.Unsafe;
+using Game;
+using Game.Citizens;
+using Unity.Collections;
 using Unity.Entities;
 
 namespace CaseMod.Tests
@@ -50,11 +53,34 @@ namespace CaseMod.Tests
                 group.Update();
         }
 
+        /// <summary>The same in the game's own loop.</summary>
         [Test]
-        public unsafe void Crash()
+        public void SystemInCity()
+        {
+            if (s_Case != "fail")
+                return;
+            TestCity city = TestCity.Empty();
+            city.System<UpdateSystem>().UpdateAt<BrokenSystem>(SystemUpdatePhase.GameSimulation);
+            city.Run(3);
+        }
+
+        [Test]
+        public void Crash()
         {
             if (s_Case == "crash")
-                UnsafeUtility.MemClear((void*)0x7000000000, 1000);
+                BrokenSystem.WriteTooFar();
+        }
+
+        /// <summary>A job of the game can't find what the mod has made up.</summary>
+        [Test]
+        public void CrashInGame()
+        {
+            if (s_Case != "nonsense")
+                return;
+            TestCity city = TestCity.Load("village");
+            foreach (Entity household in city.EntityManager.CreateEntityQuery(typeof(HouseholdCitizen)).ToEntityArray(Allocator.Temp))
+                city.EntityManager.GetBuffer<HouseholdCitizen>(household).Add(new HouseholdCitizen(new Entity { Index = 100_000_000, Version = 1 }));
+            city.Run(300);
         }
 
         [Test]

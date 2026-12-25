@@ -91,17 +91,19 @@ sealed class ModProject
         };
     }
 
-    /// <summary>The files in a folder, without those that tools make.</summary>
+    /// <summary>The files in a folder, without those that tools make, and without folders that Windows doesn't let us see.</summary>
     public static IEnumerable<string> Walk(string folder, int depth)
     {
-        foreach (string file in Directory.EnumerateFiles(folder))
+        foreach (string file in Directory.EnumerateFiles(folder, "*", s_Accessible))
             yield return file;
         if (depth == 0)
             yield break;
-        foreach (string sub in Directory.EnumerateDirectories(folder).Where(d => !s_Skip.Contains(Path.GetFileName(d), StringComparer.OrdinalIgnoreCase)))
+        foreach (string sub in Directory.EnumerateDirectories(folder, "*", s_Accessible).Where(d => !s_Skip.Contains(Path.GetFileName(d), StringComparer.OrdinalIgnoreCase)))
             foreach (string file in Walk(sub, depth - 1))
                 yield return file;
     }
+
+    static readonly EnumerationOptions s_Accessible = new() { IgnoreInaccessible = true, AttributesToSkip = 0 };
 
     /// <summary>The folder that holds everything the mod is built from: the repository, or else what its projects share.</summary>
     public string SourceRoot => Repo?.Root ?? ProjectFolders().Aggregate((a, b) =>

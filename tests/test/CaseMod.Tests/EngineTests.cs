@@ -5,6 +5,7 @@
 using System;
 using System.IO;
 using Colossal.Assertions;
+using Colossal.Logging;
 using Colossal.PSI.Environment;
 using Colossal.TestFramework;
 using Unity.Entities;
@@ -84,6 +85,10 @@ namespace CaseMod.Tests
             Assert.IsTrue(m_Prepared);
             Assert.AreEqual(1, World.All.Count);
         }
+
+        /// <summary>A mod that catches an exception and logs it goes on, and so does its test.</summary>
+        [Test]
+        public void HandledException() => LogManager.GetLogger("CaseMod").Error(new InvalidOperationException("handled"), "but logged");
 
         [Test]
         public void ReportsWhatOnlyTheGameKnows() => Assert.AreEqual(0f, Time.deltaTime);

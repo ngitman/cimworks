@@ -37,6 +37,9 @@ nuget-readme.md
 tools/net8.0/any/Cimworks.Hot.targets
 tools/net8.0/any/Cimworks.Test.props
 tools/net8.0/any/Cimworks.Test.targets
+tools/net8.0/any/Cimworks.TestCity.dll
+tools/net8.0/any/Cimworks.TestCity.pdb
+tools/net8.0/any/Cimworks.TestCity.xml
 tools/net8.0/any/Cimworks.TestRunner.dll
 tools/net8.0/any/Cimworks.TestRunner.pdb
 tools/net8.0/any/DotnetToolSettings.xml

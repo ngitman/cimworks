@@ -11,6 +11,11 @@
 		<ProjectReference Update="@(ProjectReference)" AdditionalProperties="CimworksFriend=$(AssemblyName)" />
 	</ItemGroup>
 
+	<!-- And its tests can use TestCity (src/Cimworks.TestCity) without a reference in the project. -->
+	<ItemGroup Condition="'$(MSBuildProjectFullPath)' == '$(CimworksTests)' And Exists('$(MSBuildThisFileDirectory)Cimworks.TestCity.dll')">
+		<Reference Include="Cimworks.TestCity" HintPath="$(MSBuildThisFileDirectory)Cimworks.TestCity.dll" />
+	</ItemGroup>
+
 	<Target Name="CimworksResult" AfterTargets="Build" Condition="'$(MSBuildProjectFullPath)' == '$(CimworksTests)'">
 		<PropertyGroup>
 			<_CimworksManaged>$(ManagedPath)</_CimworksManaged>

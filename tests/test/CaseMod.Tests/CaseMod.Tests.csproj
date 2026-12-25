@@ -14,6 +14,7 @@
 	<ItemGroup>
 		<Reference Include="Colossal.TestFramework"><Private>false</Private></Reference>
 		<Reference Include="Colossal.Core"><Private>false</Private></Reference>
+		<Reference Include="Colossal.Logging"><Private>false</Private></Reference>
 		<Reference Include="Colossal.PSI.Common"><Private>false</Private></Reference>
 		<Reference Include="Game"><Private>false</Private></Reference>
 		<Reference Include="Unity.Collections"><Private>false</Private></Reference>

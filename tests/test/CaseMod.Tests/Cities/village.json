@@ -1,0 +1,8 @@
+{
+	"date": "2030-04",
+	"money": 123456,
+	"districts": [
+		{ "name": "Old Town", "households": 30, "people": 3, "savings": [1000, 50000], "happiness": [20, 80], "ages": { "adult": 2, "child": 1 }, "education": { "well": 1, "highly": 1 } },
+		{ "name": "Harbour", "households": 10, "people": [1, 3] }
+	]
+}

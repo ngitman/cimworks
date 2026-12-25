@@ -2,45 +2,51 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // With the additional permission in LICENSE-EXCEPTION.md (combining with Cities: Skylines II and its libraries).
 
+using System.Numerics;
 using System.Runtime.InteropServices;
 
 namespace Cimworks.Test;
 
 /// <summary>
-/// What the engine would do for the calls that ECS and ordinary logic can't do without: memory, facts about types and
-/// folders. Nothing here may throw, because Mono can't pass a .NET exception on.
+/// What the engine would do for the calls that ECS and ordinary logic can't do without: facts about types, folders and
+/// the time. Nothing here may throw, because Mono can't pass a .NET exception on.
 /// </summary>
 static unsafe class EngineAnswers
 {
-    static readonly Dictionary<(ulong, ulong), nint> s_Shared = new();
     static readonly Dictionary<nint, bool> s_Unmanaged = new();
     static TestFolder s_Folder = null!;
+    static readonly Dictionary<string, int> s_ShaderNames = new();
+    static Random s_Random = new(0);
+    static int s_Frame, s_FramesPerSecond;
+
+    /// <summary>Whether the running test has made a test city (src/Cimworks.TestCity). In one, Unity's clock runs.</summary>
+    public static bool IsInCity => s_FramesPerSecond > 0;
+
+    /// <summary>Whether the game's own code is setting up the city at the moment.</summary>
+    public static bool IsSettingUp { get; private set; }
+
+    /// <summary>Before each test.</summary>
+    public static void Reset()
+    {
+        s_Frame = s_FramesPerSecond = 0;
+        IsSettingUp = false;
+        s_Random = new Random(0);
+    }
 
     public static void Register(EngineCalls engine, TestFolder folder)
     {
         s_Folder = folder;
 
-        const string kMemory = "Unity.Collections.LowLevel.Unsafe.UnsafeUtility::";
-        engine.Answer(kMemory + "Malloc", (delegate* unmanaged<long, int, int, void*>)&Malloc);
-        engine.Answer(kMemory + "MallocTracked", (delegate* unmanaged<long, int, int, int, void*>)&MallocTracked);
-        engine.Answer(kMemory + "Free", (delegate* unmanaged<void*, int, void>)&Free);
-        engine.Answer(kMemory + "FreeTracked", (delegate* unmanaged<void*, int, void>)&Free);
-        engine.Answer(kMemory + "MemCpy", (delegate* unmanaged<void*, void*, long, void>)&MemMove);
-        engine.Answer(kMemory + "MemMove", (delegate* unmanaged<void*, void*, long, void>)&MemMove);
-        engine.Answer(kMemory + "MemCpyReplicate", (delegate* unmanaged<byte*, byte*, int, int, void>)&MemCpyReplicate);
-        engine.Answer(kMemory + "MemCpyStride", (delegate* unmanaged<byte*, int, byte*, int, int, int, void>)&MemCpyStride);
-        engine.Answer(kMemory + "MemSet", (delegate* unmanaged<void*, byte, long, void>)&MemSet);
-        engine.Answer(kMemory + "MemCmp", (delegate* unmanaged<byte*, byte*, long, int>)&MemCmp);
-        engine.Answer(kMemory + "PinSystemArrayAndGetAddress", (delegate* unmanaged<nint, ulong*, void*>)&PinArray);
-        engine.Answer(kMemory + "PinSystemObjectAndGetAddress", (delegate* unmanaged<nint, ulong*, void*>)&PinObject);
-        engine.Answer(kMemory + "ReleaseGCObject", (delegate* unmanaged<ulong, void>)&Release);
-        engine.Answer("Unity.Burst.LowLevel.BurstCompilerService::GetOrCreateSharedMemory", (delegate* unmanaged<ulong*, uint, uint, void*>)&SharedMemory);
+        const string kUnsafe = "Unity.Collections.LowLevel.Unsafe.UnsafeUtility::";
+        engine.Answer(kUnsafe + "PinSystemArrayAndGetAddress", (delegate* unmanaged<nint, ulong*, void*>)&PinArray);
+        engine.Answer(kUnsafe + "PinSystemObjectAndGetAddress", (delegate* unmanaged<nint, ulong*, void*>)&PinObject);
+        engine.Answer(kUnsafe + "ReleaseGCObject", (delegate* unmanaged<ulong, void>)&Release);
 
-        engine.Answer(kMemory + "SizeOf", (delegate* unmanaged<nint, int>)&SizeOf);
-        engine.Answer(kMemory + "GetFieldOffsetInStruct", (delegate* unmanaged<nint, int>)&FieldOffset);
-        engine.Answer(kMemory + "IsBlittable", (delegate* unmanaged<nint, byte>)&IsBlittable);
-        engine.Answer(kMemory + "IsUnmanaged", (delegate* unmanaged<nint, byte>)&IsUnmanaged);
-        engine.Answer(kMemory + "GetScriptingTypeFlags", (delegate* unmanaged<nint, int>)&TypeFlags);
+        engine.Answer(kUnsafe + "SizeOf", (delegate* unmanaged<nint, int>)&SizeOf);
+        engine.Answer(kUnsafe + "GetFieldOffsetInStruct", (delegate* unmanaged<nint, int>)&FieldOffset);
+        engine.Answer(kUnsafe + "IsBlittable", (delegate* unmanaged<nint, byte>)&IsBlittable);
+        engine.Answer(kUnsafe + "IsUnmanaged", (delegate* unmanaged<nint, byte>)&IsUnmanaged);
+        engine.Answer(kUnsafe + "GetScriptingTypeFlags", (delegate* unmanaged<nint, int>)&TypeFlags);
 
         // Every folder is the test's own, so whatever the game's code writes ends up there. A call without an answer
         // is as bad as a wrong one: null + "/name" is the root of the drive.
@@ -50,54 +56,51 @@ static unsafe class EngineAnswers
         engine.Answer("UnityEngine.Application::get_streamingAssetsPath", (delegate* unmanaged<nint>)&StreamingAssets);
         engine.Answer("UnityEngine.Application::get_consoleLogPath", (delegate* unmanaged<nint>)&PlayerLog);
         engine.Answer("UnityEngine.Application::get_isPlaying", (delegate* unmanaged<byte>)&Yes);
+        engine.Answer("UnityEngine.Application::get_platform", (delegate* unmanaged<int>)&Platform);
+        engine.Answer("UnityEngine.Shader::PropertyToID", (delegate* unmanaged<nint, int>)&ShaderName);
         // Mono's own: Documents, AppData and the like.
         Mono.mono_add_internal_call("System.Environment::GetWindowsFolderPath", (nint)(delegate* unmanaged<int, nint>)&WindowsFolder);
 
+        const string kTime = "UnityEngine.Time::get_";
+        Mono.mono_add_internal_call("Cimworks.Host::StartFrame", (nint)(delegate* unmanaged<int, int, void>)&StartFrame);
+        Mono.mono_add_internal_call("Cimworks.Host::EndFrame", (nint)(delegate* unmanaged<void>)&EndFrame);
+        Mono.mono_add_internal_call("Cimworks.Host::SettingUp", (nint)(delegate* unmanaged<byte, void>)&SettingUp);
+        engine.AnswerInCity(kTime + "frameCount", () => s_Frame);
+        foreach (string name in new[] { "deltaTime", "unscaledDeltaTime", "smoothDeltaTime" })
+            engine.AnswerInCity(kTime + name, () => 1f / s_FramesPerSecond);
+        foreach (string name in new[] { "time", "unscaledTime", "timeSinceLevelLoad", "realtimeSinceStartup" })
+        {
+            engine.AnswerInCity(kTime + name, () => (float)s_Frame / s_FramesPerSecond);
+            engine.AnswerInCity(kTime + name + "AsDouble", () => (double)s_Frame / s_FramesPerSecond);
+        }
+
+        // The same numbers in every run.
+        const string kRandom = "UnityEngine.Random::";
+        engine.Answer(kRandom + "InitState", (delegate* unmanaged<int, void>)&StartRandom);
+        engine.Answer(kRandom + "RandomRangeInt", (delegate* unmanaged<int, int, int>)&RandomBetween);
+        engine.Answer(kRandom + "Range", (delegate* unmanaged<float, float, float>)&RandomBetween);
+        engine.Answer(kRandom + "get_value", (delegate* unmanaged<float>)&RandomShare);
+
+        // Plain arithmetic, which the game's own simulation relies on.
+        const string kMath = "UnityEngine.Mathf::";
+        engine.Answer(kMath + "NextPowerOfTwo", (delegate* unmanaged<int, int>)&NextPowerOfTwo);
+        engine.Answer(kMath + "ClosestPowerOfTwo", (delegate* unmanaged<int, int>)&ClosestPowerOfTwo);
+        engine.Answer(kMath + "IsPowerOfTwo", (delegate* unmanaged<int, byte>)&IsPowerOfTwo);
+        engine.Answer(kMath + "GammaToLinearSpace", (delegate* unmanaged<float, float>)&GammaToLinear);
+        engine.Answer(kMath + "LinearToGammaSpace", (delegate* unmanaged<float, float>)&LinearToGamma);
+
         engine.Ignore("UnityEngine.DebugLogHandler::"); // the runner listens to the game's own log
+        engine.Answer("Unity.Burst.LowLevel.BurstCompilerService::RuntimeLog", (delegate* unmanaged<void*, int, byte*, byte*, int, void>)&LogFromCompiled);
         engine.Ignore("Unity.Profiling.");
         engine.Ignore("UnityEngine.Profiling.");
     }
 
+    /// <summary>Debug.Log in a job of the game that runs as machine code.</summary>
     [UnmanagedCallersOnly]
-    static void* Malloc(long size, int align, int allocator) => NativeMemory.AlignedAlloc((nuint)Math.Max(size, 1), (nuint)Math.Max(align, 16));
-
-    [UnmanagedCallersOnly]
-    static void* MallocTracked(long size, int align, int allocator, int skippedFrames) =>
-        NativeMemory.AlignedAlloc((nuint)Math.Max(size, 1), (nuint)Math.Max(align, 16));
-
-    [UnmanagedCallersOnly]
-    static void Free(void* memory, int allocator) => NativeMemory.AlignedFree(memory);
-
-    [UnmanagedCallersOnly]
-    static void MemMove(void* to, void* from, long size) => Buffer.MemoryCopy(from, to, size, size);
-
-    [UnmanagedCallersOnly]
-    static void MemCpyReplicate(byte* to, byte* from, int size, int count)
+    static void LogFromCompiled(void* data, int level, byte* message, byte* file, int line)
     {
-        for (long i = 0; i < count; i++)
-            Buffer.MemoryCopy(from, to + i * size, size, size);
-    }
-
-    [UnmanagedCallersOnly]
-    static void MemCpyStride(byte* to, int toStride, byte* from, int fromStride, int size, int count)
-    {
-        for (long i = 0; i < count; i++)
-            Buffer.MemoryCopy(from + i * fromStride, to + i * toStride, size, size);
-    }
-
-    [UnmanagedCallersOnly]
-    static void MemSet(void* memory, byte value, long size) => NativeMemory.Fill(memory, (nuint)size, value);
-
-    [UnmanagedCallersOnly]
-    static int MemCmp(byte* a, byte* b, long size)
-    {
-        for (; size > 0; a += int.MaxValue, b += int.MaxValue, size -= int.MaxValue)
-        {
-            int length = (int)Math.Min(size, int.MaxValue);
-            if (new ReadOnlySpan<byte>(a, length).SequenceCompareTo(new ReadOnlySpan<byte>(b, length)) is var order && order != 0)
-                return order;
-        }
-        return 0;
+        const int kError = 2;
+        TestHost.Log($"[{(level == kError ? "ERROR" : level == 0 ? "INFO" : "WARN")}] {Marshal.PtrToStringUTF8((nint)message)}", level == kError, isGames: true);
     }
 
     [UnmanagedCallersOnly]
@@ -116,22 +119,6 @@ static unsafe class EngineAnswers
 
     [UnmanagedCallersOnly]
     static void Release(ulong handle) => Mono.mono_gchandle_free((uint)handle);
-
-    /// <summary>What a SharedStatic is kept in: one block for each key.</summary>
-    [UnmanagedCallersOnly]
-    static void* SharedMemory(ulong* key, uint size, uint align)
-    {
-        lock (s_Shared)
-        {
-            if (!s_Shared.TryGetValue((key[0], key[1]), out nint memory))
-            {
-                memory = (nint)NativeMemory.AlignedAlloc(size, Math.Max(align, 16));
-                NativeMemory.Clear((void*)memory, size);
-                s_Shared.Add((key[0], key[1]), memory);
-            }
-            return (void*)memory;
-        }
-    }
 
     static nint TypeOf(nint reflectionType) => Mono.mono_reflection_type_get_type(reflectionType);
 
@@ -193,4 +180,72 @@ static unsafe class EngineAnswers
 
     [UnmanagedCallersOnly]
     static byte Yes() => 1;
+
+    [UnmanagedCallersOnly]
+    static int Platform() => 2; // RuntimePlatform.WindowsPlayer
+
+    /// <summary>A number for a name, which many classes ask for before they do anything else.</summary>
+    [UnmanagedCallersOnly]
+    static int ShaderName(nint text)
+    {
+        string name = Mono.ReadString(text) ?? "";
+        lock (s_ShaderNames)
+        {
+            if (!s_ShaderNames.TryGetValue(name, out int number))
+                s_ShaderNames[name] = number = s_ShaderNames.Count + 1;
+            return number;
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    static void StartRandom(int seed) => s_Random = new Random(seed);
+
+    [UnmanagedCallersOnly]
+    static int RandomBetween(int from, int to) => from <= to ? s_Random.Next(from, to) : s_Random.Next(to, from) + 1;
+
+    [UnmanagedCallersOnly]
+    static float RandomBetween(float from, float to) => from + (to - from) * s_Random.NextSingle();
+
+    [UnmanagedCallersOnly]
+    static float RandomShare() => s_Random.NextSingle();
+
+    [UnmanagedCallersOnly]
+    static int NextPowerOfTwo(int value) => (int)BitOperations.RoundUpToPowerOf2((uint)value);
+
+    [UnmanagedCallersOnly]
+    static int ClosestPowerOfTwo(int value)
+    {
+        uint next = BitOperations.RoundUpToPowerOf2((uint)value), last = next / 2;
+        return (int)((uint)value - last < next - (uint)value ? last : next);
+    }
+
+    /// <summary>For the engine, 0 is one too.</summary>
+    [UnmanagedCallersOnly]
+    static byte IsPowerOfTwo(int value) => (byte)((value & (value - 1)) == 0 ? 1 : 0);
+
+    /// <summary>A color's red, green or blue from sRGB to linear. The engine goes on with a simple power above 1.</summary>
+    [UnmanagedCallersOnly]
+    static float GammaToLinear(float value) =>
+        value <= 0.04045f ? value / 12.92f : value < 1 ? MathF.Pow((value + 0.055f) / 1.055f, 2.4f) : MathF.Pow(value, 2.2f);
+
+    [UnmanagedCallersOnly]
+    static float LinearToGamma(float value) =>
+        value <= 0 ? 0 : value <= 0.0031308f ? value * 12.92f : value < 1 ? 1.055f * MathF.Pow(value, 1 / 2.4f) - 0.055f : MathF.Pow(value, 1 / 2.2f);
+
+    [UnmanagedCallersOnly]
+    static void StartFrame(int number, int perSecond)
+    {
+        (s_Frame, s_FramesPerSecond) = (number, perSecond);
+        EngineMemory.StartFrame();
+    }
+
+    [UnmanagedCallersOnly]
+    static void EndFrame() => EngineMemory.EndFrame();
+
+    [UnmanagedCallersOnly]
+    static void SettingUp(byte on)
+    {
+        IsSettingUp = on != 0;
+        EngineMemory.Guard(!IsSettingUp);
+    }
 }

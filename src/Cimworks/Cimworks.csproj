@@ -33,14 +33,18 @@
 	<ItemGroup>
 		<None Include="build\Cimworks.Hot.targets" Link="Cimworks.Hot.targets" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
 	</ItemGroup>
-	<!-- `cimworks dev` puts the loader into the Mods folder. It can only be built where the game is installed. -->
+	<!--
+		`cimworks dev` puts the loader into the Mods folder, and `cimworks test` adds the test cities to a mod's tests. Both use
+		the game's classes, so they can only be built where the game is installed.
+	-->
 	<ItemGroup Condition="'$(CSII_MANAGEDPATH)' != ''">
-		<ProjectReference Include="..\HotReload.Loader\HotReload.Loader.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true"
-			GlobalPropertiesToRemove="TargetFramework" />
+		<ProjectReference Include="..\HotReload.Loader\HotReload.Loader.csproj;..\Cimworks.TestCity\Cimworks.TestCity.csproj" ReferenceOutputAssembly="false"
+			SkipGetTargetFrameworkProperties="true" GlobalPropertiesToRemove="TargetFramework" />
 	</ItemGroup>
-	<Target Name="AddLoader" DependsOnTargets="ResolveProjectReferences" BeforeTargets="AssignTargetPaths" Condition="'$(CSII_MANAGEDPATH)' != ''">
+	<Target Name="AddForTheGame" DependsOnTargets="ResolveProjectReferences" BeforeTargets="AssignTargetPaths" Condition="'$(CSII_MANAGEDPATH)' != ''">
 		<ItemGroup>
-			<None Include="..\HotReload.Loader\bin\$(Configuration)\HotReload.Loader.dll" Link="HotReload.Loader.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+			<ForTheGame Include="..\HotReload.Loader\bin\$(Configuration)\HotReload.Loader.dll;..\Cimworks.TestCity\bin\$(Configuration)\Cimworks.TestCity.*" />
+			<None Include="@(ForTheGame)" Link="%(ForTheGame.Filename)%(ForTheGame.Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
 		</ItemGroup>
 	</Target>
 	<ItemGroup>

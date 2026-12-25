@@ -22,6 +22,8 @@
 	<PropertyGroup Condition="'$(Configuration)' == 'Release'">
 		<!-- Without this, the DLLs we give to others hold this computer's folders, and with them the Windows user name. -->
 		<PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
+		<!-- Its table in the .pdb names the folder too. -->
+		<EnableSourceLink>false</EnableSourceLink>
 	</PropertyGroup>
 
 	<ItemGroup>
